@@ -12,13 +12,16 @@ use App\Models\AccountingPeriod;
 use App\Models\CostCenter;
 use App\Models\Journal;
 use App\Models\JournalEntry;
+use App\Models\Partner;
 use App\Services\Accounting\CashMovementService;
 use App\Services\Accounting\JournalPostingService;
+use App\Support\PrivateFiles;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class JournalEntriesController extends Controller
 {
@@ -93,9 +96,16 @@ class JournalEntriesController extends Controller
             $validated = $request->validated();
             $lines = $validated['lines'];
             $status = $validated['status'] ?? 'draft';
+            $header = collect($validated)->except(['lines', 'status', 'attachment'])->all();
+
+            if ($request->hasFile('attachment')) {
+                $file = $request->file('attachment');
+                $header['attachment_path'] = $file->store('journal-attachments', PrivateFiles::DISK);
+                $header['attachment_name'] = $file->getClientOriginalName();
+            }
 
             $entry = $this->journalPostingService->create(
-                collect($validated)->except(['lines', 'status'])->all(),
+                $header,
                 $lines,
                 $request->user()
             );
@@ -165,10 +175,17 @@ class JournalEntriesController extends Controller
             $validated = $request->validated();
             $lines = $validated['lines'];
             $status = $validated['status'] ?? $journalEntry->status;
+            $header = collect($validated)->except(['lines', 'status', 'attachment'])->all();
+
+            if ($request->hasFile('attachment')) {
+                $file = $request->file('attachment');
+                $header['attachment_path'] = $file->store('journal-attachments', PrivateFiles::DISK);
+                $header['attachment_name'] = $file->getClientOriginalName();
+            }
 
             $entry = $this->journalPostingService->update(
                 $journalEntry,
-                collect($validated)->except(['lines', 'status'])->all(),
+                $header,
                 $lines
             );
 
@@ -315,6 +332,13 @@ class JournalEntriesController extends Controller
         }
     }
 
+    public function attachment(JournalEntry $journalEntry): StreamedResponse
+    {
+        abort_unless($journalEntry->attachment_path !== null, 404);
+
+        return PrivateFiles::response($journalEntry->attachment_path);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -344,6 +368,18 @@ class JournalEntriesController extends Controller
                     'id' => $costCenter->id,
                     'code' => $costCenter->code,
                     'name' => $costCenter->name,
+                ])
+                ->values()
+                ->all(),
+            'partners' => Partner::query()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get(['id', 'code', 'name', 'type'])
+                ->map(fn (Partner $p) => [
+                    'id' => $p->id,
+                    'code' => $p->code,
+                    'name' => $p->name,
+                    'type' => $p->type,
                 ])
                 ->values()
                 ->all(),

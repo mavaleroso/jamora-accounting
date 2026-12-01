@@ -19,6 +19,7 @@ class SystemSettings
         'leave.long_leave_days' => 'people.leave.long_leave_days',
         'leave.long_leave_notice_days' => 'people.leave.long_leave_notice_days',
         'accounting.approve_source_documents' => 'accounting.approve_source_documents',
+        'accounting.regular_discount_approval_threshold_pct' => 'accounting.regular_discount_approval_threshold_pct',
     ];
 
     /** @var array<string, mixed>|null */
@@ -85,6 +86,12 @@ class SystemSettings
     public function approveSourceDocuments(): bool
     {
         return (bool) $this->get('accounting.approve_source_documents');
+    }
+
+    /** Regular discount percentage above which owner approval is required on a sales invoice line. */
+    public function regularDiscountApprovalThresholdPct(): float
+    {
+        return max(0.0, (float) $this->get('accounting.regular_discount_approval_threshold_pct'));
     }
 
     /**

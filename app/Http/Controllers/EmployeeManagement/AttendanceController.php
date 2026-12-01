@@ -29,10 +29,10 @@ use Inertia\Response;
  *
  * One page, three perspectives:
  *  - Employee (linked employee, no attendance.manage): own clock, own timesheet, own requests.
- *  - Timekeeper / HR (attendance.manage or payroll.manage): live team board, timesheet approval
+ *  - Timekeeper / HR (attendance.manage): live team board, timesheet approval
  *    (approve or reject each day; employee time corrections are decided on the day itself), per-staff
  *    hours summary for the pay period, overtime inbox, manual entries, daily close and geofence settings.
- *  - Viewer (attendance.view without a linked employee, e.g. Accounting Retainer): team board and timesheets, read-only.
+ *  - Viewer (attendance.view or payroll access without attendance.manage, e.g. Accountant / Accounting Retainer): team board and timesheets, read-only.
  */
 class AttendanceController extends Controller
 {
@@ -72,9 +72,9 @@ class AttendanceController extends Controller
     {
         $entityId = $entityContext->id();
         $user = $request->user();
-        $canManage = $this->employeeResolver->isHr($user, 'attendance.manage');
+        $canManage = $this->employeeResolver->may($user, 'attendance.manage');
         $self = $this->employeeResolver->forUser($user, $entityId);
-        $canViewTeam = $canManage || ! $self;
+        $canViewTeam = $canManage || ! $self || $this->employeeResolver->may($user, 'payroll.view', 'payroll.manage');
 
         $defaultView = $self && ! $canManage ? 'clock' : 'today';
         $view = in_array($request->query('view'), self::VIEWS, true) ? $request->query('view') : $defaultView;
@@ -259,7 +259,7 @@ class AttendanceController extends Controller
     public function recordPunch(Request $request, EntityContext $entityContext): RedirectResponse
     {
         $user = $request->user();
-        $isManager = $this->employeeResolver->isHr($user, 'attendance.manage');
+        $isManager = $this->employeeResolver->may($user, 'attendance.manage');
         $employee = Employee::withoutEntityScope()->find($request->input('employee_id'));
         if (! $isManager) {
             $employee = $this->employeeResolver->forUser($user, $entityContext->id()) ?? $employee;

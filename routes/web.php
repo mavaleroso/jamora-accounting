@@ -3,9 +3,11 @@
 use App\Enums\RoleEnum;
 use App\Http\Controllers\Accounting\AccountsController;
 use App\Http\Controllers\Accounting\CashBankTransactionsController;
+use App\Http\Controllers\Accounting\DailyClosingsController;
 use App\Http\Controllers\Accounting\DashboardController;
 use App\Http\Controllers\Accounting\GeneralLedgerController;
 use App\Http\Controllers\Accounting\JournalEntriesController;
+use App\Http\Controllers\Accounting\OpeningBalancesController;
 use App\Http\Controllers\Accounting\PeriodsController;
 use App\Http\Controllers\Admin\AuditTrailsController;
 use App\Http\Controllers\Admin\PermissionsController;
@@ -15,6 +17,7 @@ use App\Http\Controllers\Admin\UsersController;
 use App\Http\Controllers\Ap\BillsController;
 use App\Http\Controllers\Banks\BankAccountsController;
 use App\Http\Controllers\Banks\ReconciliationsController;
+use App\Http\Controllers\Billing\CollectionsController;
 use App\Http\Controllers\Billing\DepositsController;
 use App\Http\Controllers\Billing\InvoicesController;
 use App\Http\Controllers\EmployeeManagement\AttendanceController;
@@ -97,6 +100,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::post('/', 'store')->name('store')->middleware('permission:journals.create');
             Route::post('approve-pending', 'approvePending')->name('approve-pending')->middleware('permission:journals.approve');
             Route::get('{journalEntry}', 'show')->name('show')->middleware('permission:journals.view');
+            Route::get('{journalEntry}/attachment', 'attachment')->name('attachment')->middleware('permission:journals.view');
             Route::get('{journalEntry}/edit', 'edit')->name('edit')->middleware('permission:journals.update');
             Route::put('{journalEntry}', 'update')->name('update')->middleware('permission:journals.update');
             Route::delete('{journalEntry}', 'destroy')->name('destroy')->middleware('permission:journals.delete');
@@ -127,6 +131,22 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::controller(CashBankTransactionsController::class)->prefix('cash-bank-records')->name('cash-bank.')->group(function () {
             Route::get('/', 'index')->name('index')->middleware('permission:banks.view|journals.view');
             Route::post('/', 'store')->name('store')->middleware('permission:banks.manage|journals.create');
+        });
+
+        Route::controller(DailyClosingsController::class)->prefix('daily-closings')->name('daily-closings.')->group(function () {
+            Route::get('/', 'index')->name('index')->middleware('permission:billing.view|billing.collect|banks.view|journals.view');
+            Route::post('/', 'store')->name('store')->middleware('permission:billing.collect|banks.manage|journals.create');
+            Route::post('{dailyClosing}/approve', 'approve')->name('approve')->middleware('permission:journals.approve|banks.manage');
+        });
+
+        Route::controller(OpeningBalancesController::class)->prefix('opening-balances')->name('opening-balances.')->group(function () {
+            Route::get('/', 'index')->name('index')->middleware('permission:accounts.manage|journals.create');
+            Route::post('receivables', 'storeReceivable')->name('receivables.store')->middleware('permission:accounts.manage|journals.create');
+            Route::post('cheques', 'storeCheque')->name('cheques.store')->middleware('permission:accounts.manage|journals.create');
+            Route::post('clearing', 'storeClearingBatch')->name('clearing.store')->middleware('permission:accounts.manage|journals.create');
+            Route::post('banks', 'storeBankBalance')->name('banks.store')->middleware('permission:accounts.manage|journals.create');
+            Route::post('inventory', 'storeInventoryBalance')->name('inventory.store')->middleware('permission:accounts.manage|journals.create');
+            Route::post('accounts', 'storeAccountBalance')->name('accounts.store')->middleware('permission:accounts.manage|journals.create');
         });
     });
 
@@ -248,12 +268,20 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::controller(InvoicesController::class)->prefix('invoices')->name('invoices.')->group(function () {
             Route::get('/', 'index')->name('index')->middleware('permission:billing.view');
             Route::get('create', 'create')->name('create')->middleware('permission:billing.manage');
+            Route::get('lookup-slip', 'lookupJobSlip')->name('lookup-slip')->middleware('permission:billing.manage|billing.view');
             Route::post('/', 'store')->name('store')->middleware('permission:billing.manage');
             Route::get('{invoice}', 'show')->name('show')->middleware('permission:billing.view');
             Route::post('{invoice}/confirm', 'confirm')->name('confirm')->middleware('permission:billing.manage');
             Route::post('{invoice}/collect', 'collect')->name('collect')->middleware('permission:billing.collect');
             Route::post('{invoice}/apply-deposit', 'applyDeposit')->name('apply-deposit')->middleware('permission:billing.collect');
             Route::delete('{invoice}', 'destroy')->name('destroy')->middleware('permission:billing.manage');
+        });
+
+        Route::controller(CollectionsController::class)->prefix('collections')->name('collections.')->group(function () {
+            Route::get('/', 'index')->name('index')->middleware('permission:billing.view|billing.collect');
+            Route::post('/', 'store')->name('store')->middleware('permission:billing.collect|billing.manage');
+            Route::post('{receipt}/mature-pdc', 'maturePdc')->name('mature-pdc')->middleware('permission:billing.collect|billing.manage');
+            Route::post('{receipt}/toggle-2307', 'toggle2307')->name('toggle-2307')->middleware('permission:billing.collect|billing.manage');
         });
 
         Route::controller(DepositsController::class)->prefix('deposits')->name('deposits.')->group(function () {
@@ -273,13 +301,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
         Route::controller(DtrController::class)->prefix('dtr')->name('dtr.')->group(function () {
             Route::get('/', 'index')->name('index')->middleware('permission:payroll.view');
-            Route::post('/', 'store')->name('store')->middleware('permission:payroll.manage');
-            Route::post('import', 'import')->name('import')->middleware('permission:payroll.manage');
+            Route::post('/', 'store')->name('store')->middleware('permission:attendance.manage');
+            Route::post('import', 'import')->name('import')->middleware('permission:attendance.manage');
         });
 
         // Draft work (compute, adjust, void) needs payroll.manage; approving, posting and releasing need payroll.run.
         Route::controller(PayrollRunsController::class)->prefix('runs')->name('runs.')->group(function () {
             Route::get('/', 'index')->name('index')->middleware('permission:payroll.view');
+            Route::get('periods/{payrollPeriod}/timesheet-review', 'timesheetReview')->name('timesheet-review')->middleware('permission:payroll.manage|payroll.run');
+            Route::post('periods/{payrollPeriod}/close-missing-days', 'closeMissingDays')->name('close-missing-days')->middleware('permission:attendance.manage');
             Route::post('periods/{payrollPeriod}/compute', 'compute')->name('compute')->middleware('permission:payroll.manage|payroll.run');
             Route::get('{payrollRun}', 'show')->name('show')->middleware('permission:payroll.view');
             Route::get('{payrollRun}/export/{type}', 'export')->name('export')->middleware('permission:payroll.view');
@@ -377,28 +407,28 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
         Route::controller(ShiftRosterController::class)->prefix('roster')->name('roster.')->group(function () {
             Route::get('/', 'index')->name('index')->middleware('permission:roster.view|payroll.view');
-            Route::post('/', 'store')->name('store')->middleware('permission:roster.manage|payroll.manage');
-            Route::post('publish', 'publish')->name('publish')->middleware('permission:roster.manage|payroll.manage');
-            Route::post('copy-previous-week', 'copyPreviousWeek')->name('copy-previous')->middleware('permission:roster.manage|payroll.manage');
+            Route::post('/', 'store')->name('store')->middleware('permission:roster.manage');
+            Route::post('publish', 'publish')->name('publish')->middleware('permission:roster.manage');
+            Route::post('copy-previous-week', 'copyPreviousWeek')->name('copy-previous')->middleware('permission:roster.manage');
             // Shifts are added and edited in Libraries › Shifts.
-            Route::delete('{roster}', 'destroy')->name('destroy')->middleware('permission:roster.manage|payroll.manage');
+            Route::delete('{roster}', 'destroy')->name('destroy')->middleware('permission:roster.manage');
         });
 
         Route::controller(AttendanceController::class)->prefix('attendance')->name('attendance.')->group(function () {
             Route::get('/', 'index')->name('index')->middleware('permission:attendance.view|payroll.view');
-            Route::post('punch', 'recordPunch')->name('punch')->middleware('permission:attendance.punch|payroll.manage');
+            Route::post('punch', 'recordPunch')->name('punch')->middleware('permission:attendance.punch|attendance.manage');
             Route::post('accomplishments', 'updateAccomplishment')->name('accomplishments.update')->middleware('permission:attendance.view|attendance.punch');
-            Route::post('geofence', 'updateGeofence')->name('geofence')->middleware('permission:attendance.manage|payroll.manage');
+            Route::post('geofence', 'updateGeofence')->name('geofence')->middleware('permission:attendance.manage');
             Route::post('requests', 'storeRequest')->name('requests.store')->middleware('permission:attendance.view|attendance.punch|payroll.view');
             Route::post('requests/{attendanceRequest}/review', 'reviewRequest')->name('requests.review')->middleware('permission:requests.approve');
             Route::post('requests/{attendanceRequest}/cancel', 'cancelRequest')->name('requests.cancel')->middleware('permission:attendance.view|attendance.punch|payroll.view');
-            Route::post('daily-close', 'runDailyClose')->name('daily-close')->middleware('permission:attendance.manage|payroll.manage');
-            Route::post('approve-bulk', 'approveBulk')->name('approve-bulk')->middleware('permission:attendance.manage|payroll.manage');
-            Route::post('reopen-bulk', 'reopenBulk')->name('reopen-bulk')->middleware('permission:attendance.manage|payroll.manage');
-            Route::post('{dtr}/verify', 'verifyPunch')->name('verify')->middleware('permission:attendance.manage|payroll.manage');
-            Route::post('{dtr}/approve', 'approveDtr')->name('approve')->middleware('permission:attendance.manage|payroll.manage');
-            Route::post('{dtr}/reject', 'rejectDtr')->name('reject')->middleware('permission:attendance.manage|payroll.manage');
-            Route::post('{dtr}/reopen', 'reopenDtr')->name('reopen')->middleware('permission:attendance.manage|payroll.manage');
+            Route::post('daily-close', 'runDailyClose')->name('daily-close')->middleware('permission:attendance.manage');
+            Route::post('approve-bulk', 'approveBulk')->name('approve-bulk')->middleware('permission:attendance.manage');
+            Route::post('reopen-bulk', 'reopenBulk')->name('reopen-bulk')->middleware('permission:attendance.manage');
+            Route::post('{dtr}/verify', 'verifyPunch')->name('verify')->middleware('permission:attendance.manage');
+            Route::post('{dtr}/approve', 'approveDtr')->name('approve')->middleware('permission:attendance.manage');
+            Route::post('{dtr}/reject', 'rejectDtr')->name('reject')->middleware('permission:attendance.manage');
+            Route::post('{dtr}/reopen', 'reopenDtr')->name('reopen')->middleware('permission:attendance.manage');
         });
 
         Route::controller(EmployeeRequestsController::class)->prefix('requests')->name('requests.')->group(function () {

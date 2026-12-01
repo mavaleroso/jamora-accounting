@@ -37,13 +37,20 @@ const PUNCHES = [
 export function What({ item }: { item: RequestItem }) {
     const d = item.details;
     switch (item.kind) {
-        case 'leave':
+        case 'leave': {
+            const halfLabel =
+                d.half_day && (d.days ?? 0) > 0.5
+                    ? `${fmtDays(d.days)} (${d.half_day === 'am' ? 'mornings' : 'afternoons'})`
+                    : d.half_day
+                      ? `Half day (${d.half_day === 'am' ? 'morning' : 'afternoon'})`
+                      : fmtDays(d.days);
             return (
                 <span>
-                    <span className="font-semibold">{d.half_day ? `Half day (${d.half_day === 'am' ? 'morning' : 'afternoon'})` : fmtDays(d.days)}</span>
+                    <span className="font-semibold">{halfLabel}</span>
                     {d.is_paid === false && <span className="text-muted-foreground"> · unpaid</span>}
                 </span>
             );
+        }
         case 'overtime': {
             const late = Number(d.dtr?.tardiness_minutes ?? 0);
             const lateLimit = d.late_no_ot_minutes ?? null;

@@ -250,28 +250,52 @@ class EmployeeRequestsController extends Controller
             throw ValidationException::withMessages(['employee_id' => 'No active employee profile is linked to your account.']);
         }
 
+        $filedCount = 1;
         if ($isLeave) {
             $validated = $request->validate($this->leaveService->rules());
             $leaveType = $this->leaveService->resolveLeaveType($validated['leave_type_id'] ?? null, $validated['leave_type'] ?? null);
-            $this->leaveService->file($employee, $leaveType, [
-                'start_date' => $validated['start_date'],
-                'end_date' => $validated['end_date'],
-                'half_day' => $validated['half_day'] ?? null,
-                'reason' => $validated['reason'],
-                'attachment_path' => $request->file('attachment')?->store('leave-attachments', PrivateFiles::DISK),
-            ], $user);
+            $attachmentPath = $request->file('attachment')?->store('leave-attachments', PrivateFiles::DISK);
+
+            if (! empty($validated['date_ranges'])) {
+                $filed = $this->leaveService->fileMany($employee, $leaveType, $validated['date_ranges'], [
+                    'reason' => $validated['reason'],
+                    'attachment_path' => $attachmentPath,
+                ], $user);
+                $filedCount = $filed->count();
+            } else {
+                $this->leaveService->file($employee, $leaveType, [
+                    'start_date' => $validated['start_date'],
+                    'end_date' => $validated['end_date'],
+                    'half_day' => $validated['half_day'] ?? null,
+                    'reason' => $validated['reason'],
+                    'attachment_path' => $attachmentPath,
+                ], $user);
+            }
             $label = $leaveType->name;
         } else {
             $request->merge(['request_type' => $kind]);
             $validated = $request->validate($this->attendanceRequests->rules(), $this->attendanceRequests->messages());
-            $this->attendanceRequests->file($employee, $validated, $user);
+            if (! empty($validated['date_ranges'])) {
+                $filed = $this->attendanceRequests->fileMany($employee, $validated['date_ranges'], $validated, $user);
+                $filedCount = $filed->count();
+            } else {
+                $this->attendanceRequests->file($employee, $validated, $user);
+            }
             $label = AttendanceRequest::LABELS[$kind];
         }
 
         $who = $employee->id === $self?->id ? '' : " for {$employee->name}";
 
         if ($kind === AttendanceRequest::TYPE_ABSENCE_NOTICE) {
+            if ($filedCount > 1) {
+                return redirect()->back()->with('status', "{$filedCount} absence notices reported{$who}. Those days are unpaid unless leave is filed and approved.");
+            }
+
             return redirect()->back()->with('status', "Absence reported{$who}. It is unpaid unless leave is filed and approved for the day.");
+        }
+
+        if ($filedCount > 1) {
+            return redirect()->back()->with('status', "{$filedCount} {$label} requests filed{$who}. They are now waiting for approval.");
         }
 
         return redirect()->back()->with('status', "{$label} request filed{$who}. It is now waiting for approval.");

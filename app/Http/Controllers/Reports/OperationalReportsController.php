@@ -4,6 +4,9 @@ namespace App\Http\Controllers\Reports;
 
 use App\Exports\ArrayExport;
 use App\Http\Controllers\Controller;
+use App\Models\BankAccount;
+use App\Models\CostCenter;
+use App\Models\Partner;
 use App\Services\Reports\OperationalReportService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -12,7 +15,7 @@ use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * Daily sales, VAT summary, cost of goods sold, collections by payment method and customer deposits liability.
+ * Operational & tax reports (Section 9 of the JAM Accounting System specification), per company and per branch.
  */
 class OperationalReportsController extends Controller
 {
@@ -24,6 +27,9 @@ class OperationalReportsController extends Controller
 
         return Inertia::render('reports/operations/page', [
             'report' => $this->reports->build($report, $this->filters($request)),
+            'costCenters' => CostCenter::query()->where('is_active', true)->orderBy('code')->get(['id', 'code', 'name']),
+            'partners' => Partner::query()->where('is_active', true)->orderBy('name')->get(['id', 'code', 'name', 'type']),
+            'bankAccounts' => BankAccount::query()->active()->orderBy('code')->get(['id', 'code', 'name', 'bank_name']),
             'reports' => collect(OperationalReportService::REPORTS)
                 ->filter(fn (array $r) => $request->user()->can($r['permission']))
                 ->map(fn (array $r, string $key) => ['key' => $key, 'title' => $r['title']])
@@ -57,7 +63,7 @@ class OperationalReportsController extends Controller
     }
 
     /**
-     * @return array{date_from: string|null, date_to: string|null, as_of: string|null}
+     * @return array{date_from: string|null, date_to: string|null, as_of: string|null, cost_center_id: int|null, partner_id: int|null}
      */
     protected function filters(Request $request): array
     {
@@ -65,12 +71,18 @@ class OperationalReportsController extends Controller
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
             'as_of' => ['nullable', 'date'],
+            'cost_center_id' => ['nullable', 'integer'],
+            'partner_id' => ['nullable', 'integer'],
+            'bank_account_id' => ['nullable', 'integer'],
         ]);
 
         return [
             'date_from' => $data['date_from'] ?? null,
             'date_to' => $data['date_to'] ?? null,
             'as_of' => $data['as_of'] ?? null,
+            'cost_center_id' => isset($data['cost_center_id']) ? (int) $data['cost_center_id'] : null,
+            'partner_id' => isset($data['partner_id']) ? (int) $data['partner_id'] : null,
+            'bank_account_id' => isset($data['bank_account_id']) ? (int) $data['bank_account_id'] : null,
         ];
     }
 }

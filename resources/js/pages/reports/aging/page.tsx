@@ -5,6 +5,7 @@ import { StatCard, StatGrid } from '@/components/stat-card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableShell } from '@/components/ui/table-shell';
 import AppLayout from '@/layouts/app-layout';
@@ -39,8 +40,10 @@ type Detail = {
     bucket: BucketKey;
     url: string;
 };
+type CostCenter = { id: number; code: string; name: string };
 type Report = {
     as_of: string;
+    cost_center_id?: number | null;
     summary: SummaryRow[];
     details: Detail[];
     totals: Record<BucketKey | 'total', number>;
@@ -48,7 +51,7 @@ type Report = {
     party_count: number;
     document_count: number;
 };
-type Props = { type: 'ar' | 'ap'; report: Report; entityName: string | null };
+type Props = { type: 'ar' | 'ap'; report: Report; costCenters?: CostCenter[]; entityName: string | null };
 
 const bucketTone: Record<BucketKey, string> = {
     current: 'text-emerald-600 dark:text-emerald-400',
@@ -58,14 +61,15 @@ const bucketTone: Record<BucketKey, string> = {
     days_over_90: 'text-red-700 dark:text-red-300 font-semibold',
 };
 
-export default function AgingReportPage({ type, report, entityName }: Props) {
+export default function AgingReportPage({ type, report, costCenters = [], entityName }: Props) {
     const ar = type === 'ar';
     const title = ar ? 'AR Aging' : 'AP Aging';
     const base = ar ? '/reports/ar-aging' : '/reports/ap-aging';
-    const party = ar ? 'Customer' : 'Supplier';
+    const party = ar ? 'Customer / Payer' : 'Supplier';
     const doc = ar ? 'Invoice' : 'Bill';
 
     const [asOf, setAsOf] = useState(report.as_of);
+    const [branchId, setBranchId] = useState(report.cost_center_id ? String(report.cost_center_id) : 'all');
     const [view, setView] = useState<'summary' | 'detail'>('summary');
     const [bucket, setBucket] = useState<BucketKey | null>(null);
     const [partyId, setPartyId] = useState<number | null>(null);
@@ -122,13 +126,35 @@ export default function AgingReportPage({ type, report, entityName }: Props) {
                     className="bg-card flex flex-col gap-3 rounded-xl border p-3 shadow-xs sm:flex-row sm:items-end print:hidden"
                     onSubmit={(e) => {
                         e.preventDefault();
-                        router.get(base, { as_of: asOf }, { preserveScroll: true });
+                        router.get(
+                            base,
+                            { as_of: asOf, ...(ar && branchId !== 'all' ? { cost_center_id: branchId } : {}) },
+                            { preserveScroll: true },
+                        );
                     }}
                 >
                     <div className="grid gap-1.5">
                         <Label className="text-xs">As of</Label>
                         <Input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
                     </div>
+                    {ar && costCenters.length > 0 && (
+                        <div className="grid min-w-[180px] gap-1.5">
+                            <Label className="text-xs">Branch</Label>
+                            <Select value={branchId} onValueChange={setBranchId}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="All branches" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">All branches</SelectItem>
+                                    {costCenters.map((c) => (
+                                        <SelectItem key={c.id} value={String(c.id)}>
+                                            {c.code} · {c.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
                     <Button type="submit">Update</Button>
                     <div className="relative sm:ml-auto sm:w-72">
                         <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />

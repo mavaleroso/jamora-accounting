@@ -97,13 +97,34 @@ class OpticalSyncService
      *   - after the page has been sent, staff and stock (large tables) every optical.auto_refresh_slow_seconds, with
      *     a longer budget, since nobody is waiting on it ($slow true).
      */
+    /**
+     * Streams active under the current environment flags. By default, sales (orders) and customer deposits
+     * (payments) are entered in jamora-accounting rather than auto-booked from optical-new to avoid double entry.
+     *
+     * @return list<string>
+     */
+    public static function enabledStreams(): array
+    {
+        return array_values(array_filter(self::STREAMS, static function (string $stream): bool {
+            if ($stream === 'orders') {
+                return (bool) config('optical.sync_sales', false);
+            }
+            if ($stream === 'payments') {
+                return (bool) config('optical.sync_deposits', false);
+            }
+
+            return true;
+        }));
+    }
+
     public function catchUp(bool $scheduled = false, ?int $budgetSeconds = null, bool $slow = false): ?SyncRun
     {
         if (! $this->source->isConfigured()) {
             return null;
         }
 
-        $streams = self::STREAMS;
+        $enabled = self::enabledStreams();
+        $streams = $enabled;
 
         if ($scheduled) {
             Cache::put(self::SCHEDULER_SEEN, true, 180);
@@ -116,7 +137,7 @@ class OpticalSyncService
                 return null;
             }
 
-            $streams = $slow ? self::SLOW_STREAMS : self::QUICK_STREAMS;
+            $streams = array_values(array_intersect($enabled, $slow ? self::SLOW_STREAMS : self::QUICK_STREAMS));
         }
 
         try {
@@ -191,7 +212,7 @@ class OpticalSyncService
                 $this->retryFailed();
             }
 
-            $streams = array_values(array_intersect(self::STREAMS, $options['streams'] ?? self::STREAMS));
+            $streams = array_values(array_intersect(self::STREAMS, $options['streams'] ?? self::enabledStreams()));
             foreach ($streams as $stream) {
                 if ($this->outOfTime()) {
                     break;

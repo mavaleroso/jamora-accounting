@@ -15,7 +15,7 @@ import { formatPhpCurrency } from '@/lib/currency';
 import { hasPermission } from '@/lib/permissions';
 import { toast } from '@/lib/toast';
 import type { Auth, BreadcrumbItem } from '@/types';
-import { ReportToolbar } from '../components/report-toolbar';
+import { type ReportBranchOption, ReportToolbar } from '../components/report-toolbar';
 import { buildExportUrl, getCsrfToken, type ReportPeriodOption } from '../components/report-utils';
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -39,6 +39,7 @@ type BalanceSheetData = {
 
 type Props = {
     periods: ReportPeriodOption[];
+    costCenters?: ReportBranchOption[];
 };
 
 function SectionTable({
@@ -93,11 +94,12 @@ function SectionTable({
     );
 }
 
-export default function BalanceSheetPage({ periods }: Props) {
+export default function BalanceSheetPage({ periods, costCenters = [] }: Props) {
     const { auth } = usePage<{ auth: Auth }>().props;
     const canExport = hasPermission(auth, 'reports.export');
 
     const [periodId, setPeriodId] = React.useState(periods[0] ? String(periods[0].id) : '');
+    const [branchId, setBranchId] = React.useState('all');
     const [data, setData] = React.useState<BalanceSheetData | null>(null);
     const [loading, setLoading] = React.useState(false);
     const [loaded, setLoaded] = React.useState(false);
@@ -119,7 +121,10 @@ export default function BalanceSheetPage({ periods }: Props) {
                     Accept: 'application/json',
                     'X-XSRF-TOKEN': getCsrfToken(),
                 },
-                body: JSON.stringify({ period_id: Number(periodId) }),
+                body: JSON.stringify({
+                    period_id: Number(periodId),
+                    cost_center_id: branchId !== 'all' ? Number(branchId) : null,
+                }),
                 credentials: 'same-origin',
             });
 
@@ -133,10 +138,11 @@ export default function BalanceSheetPage({ periods }: Props) {
         } finally {
             setLoading(false);
         }
-    }, [periodId]);
+    }, [periodId, branchId]);
 
     const exportUrl = buildExportUrl('/reports/balance-sheet/export', {
         period_id: periodId ? Number(periodId) : undefined,
+        cost_center_id: branchId !== 'all' ? Number(branchId) : undefined,
     });
 
     return (
@@ -152,6 +158,9 @@ export default function BalanceSheetPage({ periods }: Props) {
                     periods={periods}
                     periodId={periodId}
                     onPeriodChange={setPeriodId}
+                    costCenters={costCenters}
+                    branchId={branchId}
+                    onBranchChange={setBranchId}
                     onGenerate={generate}
                     loading={loading}
                     canExport={canExport && loaded}

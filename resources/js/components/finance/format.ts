@@ -32,11 +32,13 @@ export function todayIso(): string {
 
 export const paymentMethodLabels: Record<string, string> = {
     cash: 'Cash',
+    cheque: 'Cheque',
+    check: 'Cheque',
+    pdc: 'Post-dated cheque',
     gcash: 'GCash',
-    e_wallet: 'E-wallet',
+    e_wallet: 'GCash',
     card: 'Card',
     intercompany: 'Collected by related entity',
-    check: 'Check',
     bank_transfer: 'Bank transfer',
     bank: 'Bank',
     deposit: 'Deposit applied',

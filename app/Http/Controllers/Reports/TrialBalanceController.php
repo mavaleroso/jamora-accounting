@@ -25,6 +25,7 @@ class TrialBalanceController extends Controller
     {
         return Inertia::render('reports/trial-balance/page', [
             'periods' => $this->periodOptions(),
+            'costCenters' => $this->branchOptions(),
         ]);
     }
 
@@ -32,9 +33,11 @@ class TrialBalanceController extends Controller
     {
         $validated = $request->validate([
             'period_id' => ['required', 'integer', 'exists:accounting_periods,id'],
+            'cost_center_id' => ['nullable', 'integer', 'exists:cost_centers,id'],
         ]);
 
-        $rows = $this->trialBalanceService->getTrialBalance((int) $validated['period_id']);
+        $branchId = isset($validated['cost_center_id']) ? (int) $validated['cost_center_id'] : null;
+        $rows = $this->trialBalanceService->getTrialBalance((int) $validated['period_id'], $branchId);
         $totalDebit = array_sum(array_column($rows, 'debit'));
         $totalCredit = array_sum(array_column($rows, 'credit'));
 
@@ -51,9 +54,11 @@ class TrialBalanceController extends Controller
     {
         $validated = $request->validate([
             'period_id' => ['required', 'integer', 'exists:accounting_periods,id'],
+            'cost_center_id' => ['nullable', 'integer', 'exists:cost_centers,id'],
         ]);
 
-        $rows = $this->trialBalanceService->getTrialBalance((int) $validated['period_id']);
+        $branchId = isset($validated['cost_center_id']) ? (int) $validated['cost_center_id'] : null;
+        $rows = $this->trialBalanceService->getTrialBalance((int) $validated['period_id'], $branchId);
         $totals = [
             'debit' => round(array_sum(array_column($rows, 'debit')), 2),
             'credit' => round(array_sum(array_column($rows, 'credit')), 2),

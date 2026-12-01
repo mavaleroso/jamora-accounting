@@ -70,4 +70,27 @@ interface OpticalSource
      * Whether the password is the POS user's, or null when the POS can't be read.
      */
     public function passwordMatches(int $opticalUserId, string $password): ?bool;
+
+    /**
+     * Item & service catalog read directly from the optical database (frames, lens, accessories, solutions, and
+     * service_fees), with tag price and decoded unit cost, for the Sales Invoice line picker.
+     *
+     * @return list<array{id: string, sku: string, name: string, line_type: string, category: string|null, selling_price: string, wholesale_price: string|null, unit_cost: string, qty_on_hand: int}>
+     */
+    public function catalogItems(): array;
+
+    /**
+     * Look up an order by its Job Slip / TS number (ts_no) directly from the optical database.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findOrderBySlip(string $slipNo): ?array;
+
+    /**
+     * List orders in optical-new that have not yet been billed in accounting, newest first.
+     *
+     * @param  array{search?: string|null, branch?: string|null, entity_code?: string|null, optical_map?: string|null, exclude_ids?: list<int>, exclude_slips?: list<string>, limit?: int}  $filters
+     * @return array{orders: list<array<string, mixed>>, total: int}
+     */
+    public function unbilledOrders(array $filters = []): array;
 }

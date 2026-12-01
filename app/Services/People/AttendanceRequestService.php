@@ -9,7 +9,9 @@ use App\Models\ShiftRoster;
 use App\Models\User;
 use App\Support\PrivateFiles;
 use Carbon\Carbon;
+use Carbon\CarbonPeriod;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -22,16 +24,28 @@ class AttendanceRequestService
 {
     private const PUNCHES = ['time_in', 'break_out', 'break_in', 'time_out'];
 
+    /** Types that support filing across dynamic date ranges (time corrections are per-day punch edits). */
+    public const MULTI_DATE_TYPES = [
+        AttendanceRequest::TYPE_OVERTIME,
+        AttendanceRequest::TYPE_OFFICIAL_BUSINESS,
+        AttendanceRequest::TYPE_ABSENCE_NOTICE,
+    ];
+
+    private const MAX_DAYS_PER_FILING = 31;
+
     public function __construct(protected AttendanceCalculator $attendanceCalculator) {}
 
     /**
-     * Validation rules for filing. Type-specific checks that need the schedule or DTR run in file().
+     * Validation rules for filing. Type-specific checks that need the schedule or DTR run in file() / fileMany().
      */
     public function rules(): array
     {
         return [
             'request_type' => ['required', Rule::in(AttendanceRequest::FILEABLE_TYPES)],
-            'work_date' => ['required', 'date'],
+            'date_ranges' => ['nullable', 'array', 'min:1', 'max:31'],
+            'date_ranges.*.start_date' => ['required_with:date_ranges', 'date'],
+            'date_ranges.*.end_date' => ['required_with:date_ranges', 'date', 'after_or_equal:date_ranges.*.start_date'],
+            'work_date' => ['required_without:date_ranges', 'nullable', 'date'],
             'dtr_entry_id' => ['nullable', 'exists:dtr_entries,id'],
             'requested_time_in' => ['nullable', 'date_format:H:i'],
             'requested_break_out' => ['nullable', 'date_format:H:i'],
@@ -181,6 +195,186 @@ class AttendanceRequestService
             'status' => $type === AttendanceRequest::TYPE_ABSENCE_NOTICE ? AttendanceRequest::STATUS_NOTED : 'pending',
             'filed_by' => $filedBy?->id,
         ]);
+    }
+
+    /**
+     * File one or more date ranges for multi-day attendance request types (overtime, official business, absence notice).
+     * Rest days are skipped automatically for official business and absence notices; overtime keeps all days (rest-day OT
+     * is allowed). All expanded days are validated before any attachment is saved or rows created.
+     *
+     * @param  list<array{start_date: string, end_date: string}>  $ranges
+     * @param  array<string, mixed>  $data
+     * @return Collection<int, AttendanceRequest>
+     */
+    public function fileMany(Employee $employee, array $ranges, array $data, ?User $filedBy = null): Collection
+    {
+        $type = $data['request_type'];
+
+        if (! in_array($type, self::MULTI_DATE_TYPES, true)) {
+            throw ValidationException::withMessages([
+                'date_ranges' => 'This request type must be filed for a single day at a time.',
+            ]);
+        }
+
+        if ($ranges === []) {
+            throw ValidationException::withMessages([
+                'date_ranges' => 'Add at least one date range.',
+            ]);
+        }
+
+        $today = Carbon::today();
+        $now = Carbon::now();
+
+        $normalized = [];
+        foreach (array_values($ranges) as $index => $row) {
+            $start = Carbon::parse($row['start_date'])->startOfDay();
+            $end = Carbon::parse($row['end_date'])->startOfDay();
+
+            if ($end->lt($start)) {
+                throw ValidationException::withMessages([
+                    "date_ranges.{$index}.end_date" => 'End date cannot be earlier than start date.',
+                ]);
+            }
+
+            $normalized[] = [
+                'index' => $index,
+                'start' => $start,
+                'end' => $end,
+            ];
+        }
+
+        $ordered = $normalized;
+        usort($ordered, fn (array $a, array $b) => $a['start']->getTimestamp() <=> $b['start']->getTimestamp());
+
+        foreach ($ordered as $i => $row) {
+            if ($i > 0 && $row['start']->lte($ordered[$i - 1]['end'])) {
+                throw ValidationException::withMessages([
+                    "date_ranges.{$row['index']}.start_date" => 'This date range overlaps with another row in this request.',
+                ]);
+            }
+        }
+
+        $entries = [];
+        foreach ($ordered as $row) {
+            $idx = $row['index'];
+            $errorKey = "date_ranges.{$idx}.start_date";
+            $isSingleDay = $row['start']->equalTo($row['end']);
+            $rowDates = [];
+
+            foreach (CarbonPeriod::create($row['start'], $row['end']) as $date) {
+                $dateStr = $date->toDateString();
+                $dateLabel = $date->format('M j, Y');
+                $noticeStatus = null;
+
+                if ($type === AttendanceRequest::TYPE_OVERTIME) {
+                    if ($date->lt($today)) {
+                        throw ValidationException::withMessages([
+                            $errorKey => 'Overtime must be filed in advance — for today or a later day.',
+                        ]);
+                    }
+                } elseif ($type === AttendanceRequest::TYPE_OFFICIAL_BUSINESS) {
+                    if ($this->attendanceCalculator->scheduleFor($employee, $date)->isRestDay) {
+                        continue;
+                    }
+                } elseif ($type === AttendanceRequest::TYPE_ABSENCE_NOTICE) {
+                    $schedule = $this->attendanceCalculator->scheduleFor($employee, $date);
+                    if ($schedule->isRestDay || ! $schedule->start) {
+                        continue;
+                    }
+                    $noticeStatus = $this->noticeStatus($date, $schedule->start, $now);
+                }
+
+                $dtr = DtrEntry::query()
+                    ->withoutEntityScope()
+                    ->where('employee_id', $employee->id)
+                    ->whereDate('work_date', $dateStr)
+                    ->first();
+
+                $this->attendanceCalculator->assertEditable($dtr, $errorKey);
+
+                if ($type === AttendanceRequest::TYPE_ABSENCE_NOTICE && $dtr && (filled($dtr->time_in) || filled($dtr->time_out))) {
+                    throw ValidationException::withMessages([
+                        $errorKey => "You already have a check-in for {$dateLabel}.",
+                    ]);
+                }
+
+                $duplicate = AttendanceRequest::query()
+                    ->withoutEntityScope()
+                    ->where('employee_id', $employee->id)
+                    ->whereDate('work_date', $dateStr)
+                    ->where('request_type', $type)
+                    ->whereIn('status', ['pending', AttendanceRequest::STATUS_NOTED])
+                    ->exists();
+
+                if ($duplicate) {
+                    $label = strtolower(AttendanceRequest::LABELS[$type]);
+                    throw ValidationException::withMessages([
+                        $errorKey => $type === AttendanceRequest::TYPE_ABSENCE_NOTICE
+                            ? "You have already reported an absence for {$dateLabel}."
+                            : "There is already a pending {$label} request for {$dateLabel}.",
+                    ]);
+                }
+
+                $rowDates[] = [
+                    'work_date' => $dateStr,
+                    'dtr_entry_id' => $dtr?->id,
+                    'notice_status' => $noticeStatus,
+                ];
+            }
+
+            if ($rowDates === []) {
+                $message = $type === AttendanceRequest::TYPE_OFFICIAL_BUSINESS
+                    ? ($isSingleDay
+                        ? 'That is a rest day. Official business covers a scheduled work day.'
+                        : 'The selected date range contains only rest days. Official business covers scheduled work days.')
+                    : ($isSingleDay
+                        ? 'You are not scheduled to work on this day, so there is no absence to report.'
+                        : 'You are not scheduled to work on any of the selected days, so there is no absence to report.');
+
+                throw ValidationException::withMessages([$errorKey => $message]);
+            }
+
+            foreach ($rowDates as $entry) {
+                $entries[] = $entry;
+                if (count($entries) > self::MAX_DAYS_PER_FILING) {
+                    throw ValidationException::withMessages([
+                        'date_ranges' => 'Cannot file more than '.self::MAX_DAYS_PER_FILING.' days in a single submission.',
+                    ]);
+                }
+            }
+        }
+
+        // Store the attachment only once all dates pass validation.
+        $attachment = $data['attachment'] ?? null;
+        $attachmentPath = $type === AttendanceRequest::TYPE_OFFICIAL_BUSINESS && $attachment instanceof UploadedFile
+            ? $attachment->store('official-business', PrivateFiles::DISK)
+            : null;
+
+        return DB::transaction(function () use ($employee, $type, $entries, $data, $attachmentPath, $filedBy) {
+            $created = collect();
+            $emptyPunches = array_fill_keys(array_map(fn ($k) => "requested_{$k}", self::PUNCHES), null);
+
+            foreach ($entries as $entry) {
+                $created->push(AttendanceRequest::create([
+                    'entity_id' => $employee->entity_id,
+                    'employee_id' => $employee->id,
+                    'dtr_entry_id' => $entry['dtr_entry_id'],
+                    'request_type' => $type,
+                    'work_date' => $entry['work_date'],
+                    ...$emptyPunches,
+                    'requested_ot_hours' => null,
+                    'destination' => $type === AttendanceRequest::TYPE_OFFICIAL_BUSINESS ? $data['destination'] : null,
+                    'requested_rest_day' => false,
+                    'reason' => $data['reason'],
+                    'attachment_path' => $attachmentPath,
+                    'notice_status' => $entry['notice_status'],
+                    'status' => $type === AttendanceRequest::TYPE_ABSENCE_NOTICE ? AttendanceRequest::STATUS_NOTED : 'pending',
+                    'filed_by' => $filedBy?->id,
+                ]));
+            }
+
+            return $created;
+        });
     }
 
     /**

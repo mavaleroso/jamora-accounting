@@ -144,7 +144,15 @@ export function OutPanel({ title, items, today, showEmployee, empty }: { title: 
                                             ? i.time_from
                                                 ? `${fmtTime(i.time_from)} – ${fmtTime(i.time_to)}`
                                                 : 'Whole day'
-                                            : `${fmtRange(i.date_from, i.date_to)}${i.half_day ? ' · half day' : i.days ? ` · ${fmtDays(i.days)}` : ''}`}
+                                            : `${fmtRange(i.date_from, i.date_to)}${
+                                                  i.half_day
+                                                      ? i.date_from === i.date_to
+                                                          ? ` · half day (${i.half_day === 'am' ? 'morning' : 'afternoon'})`
+                                                          : ` · ${fmtDays(i.days)} (${i.half_day === 'am' ? 'mornings' : 'afternoons'})`
+                                                      : i.days
+                                                        ? ` · ${fmtDays(i.days)}`
+                                                        : ''
+                                              }`}
                                     </p>
                                 </div>
                             </li>

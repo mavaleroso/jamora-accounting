@@ -12,9 +12,9 @@ class FinancialStatementService
         protected TrialBalanceService $trialBalanceService
     ) {}
 
-    public function incomeStatement(int $periodId): array
+    public function incomeStatement(int $periodId, ?int $costCenterId = null): array
     {
-        $trialBalance = $this->trialBalanceService->getTrialBalance($periodId);
+        $trialBalance = $this->trialBalanceService->getTrialBalance($periodId, $costCenterId);
 
         $revenue = [];
         $expenses = [];
@@ -50,10 +50,10 @@ class FinancialStatementService
         ];
     }
 
-    public function balanceSheet(int $periodId): array
+    public function balanceSheet(int $periodId, ?int $costCenterId = null): array
     {
-        $trialBalance = $this->trialBalanceService->getTrialBalance($periodId);
-        $incomeStatement = $this->incomeStatement($periodId);
+        $trialBalance = $this->trialBalanceService->getTrialBalance($periodId, $costCenterId);
+        $incomeStatement = $this->incomeStatement($periodId, $costCenterId);
 
         $assets = [];
         $liabilities = [];

@@ -15,7 +15,7 @@ class LedgerService
      *
      * @return array{account: array<string, mixed>, opening_balance: float, closing_balance: float, total_debit: float, total_credit: float, lines: list<array<string, mixed>>}
      */
-    public function getLedger(int $accountId, ?string $from = null, ?string $to = null): array
+    public function getLedger(int $accountId, ?string $from = null, ?string $to = null, ?int $costCenterId = null): array
     {
         $account = Account::with('accountType')->findOrFail($accountId);
         $debitNormal = $account->accountType?->normal_balance !== 'credit';
@@ -23,14 +23,14 @@ class LedgerService
 
         $opening = 0.0;
         if ($from) {
-            $before = $this->postedLines($accountId)
+            $before = $this->postedLines($accountId, $costCenterId)
                 ->whereDate('journal_entries.entry_date', '<', $from)
                 ->selectRaw('COALESCE(SUM(journal_entry_lines.debit), 0) as d, COALESCE(SUM(journal_entry_lines.credit), 0) as c')
                 ->first();
             $opening = $sign((float) $before->d, (float) $before->c);
         }
 
-        $rows = $this->postedLines($accountId)
+        $rows = $this->postedLines($accountId, $costCenterId)
             ->when($from, fn ($q) => $q->whereDate('journal_entries.entry_date', '>=', $from))
             ->when($to, fn ($q) => $q->whereDate('journal_entries.entry_date', '<=', $to))
             ->leftJoin('journals', 'journal_entries.journal_id', '=', 'journals.id')
@@ -115,11 +115,12 @@ class LedgerService
         };
     }
 
-    protected function postedLines(int $accountId): Builder
+    protected function postedLines(int $accountId, ?int $costCenterId = null): Builder
     {
         return JournalEntryLine::query()
             ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
             ->where('journal_entry_lines.account_id', $accountId)
+            ->when($costCenterId, fn ($q) => $q->where('journal_entry_lines.cost_center_id', $costCenterId))
             ->whereIn('journal_entries.status', JournalEntry::LEDGER_STATUSES)
             ->whereNull('journal_entries.deleted_at');
     }

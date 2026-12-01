@@ -15,6 +15,7 @@ import { hasAnyPermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import type { BreadcrumbItem, SharedData } from '@/types';
 import { fmtDate, fmtRange, PAYROLL_URL, peso, pesoShort, RUN_STATUS, stepIndex, STEPS, TONE, type RunStatus } from './lib';
+import { TimesheetReviewDialog } from './timesheet-review-dialog';
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Payroll', href: PAYROLL_URL }];
 
@@ -55,14 +56,28 @@ export default function PayrollPage({ year, years, periods, ytd, next, activeEmp
     const { auth } = usePage<SharedData>().props;
     const canManage = hasAnyPermission(auth, ['payroll.manage']);
     const canRun = hasAnyPermission(auth, ['payroll.run']);
+    const canCompute = canManage || canRun;
     const [generateOpen, setGenerateOpen] = React.useState(false);
     const [customOpen, setCustomOpen] = React.useState(false);
     const [editing, setEditing] = React.useState<PeriodRow | null>(null);
+    const [reviewPeriod, setReviewPeriod] = React.useState<PeriodRow | null>(null);
     const [computing, setComputing] = React.useState<number | null>(null);
+
+    const openReview = (periodId: number) => {
+        const found = periods.find((p) => p.id === periodId) ?? null;
+        if (found) setReviewPeriod(found);
+    };
 
     const compute = (periodId: number) => {
         setComputing(periodId);
-        router.post(`${PAYROLL_URL}/periods/${periodId}/compute`, {}, { onFinish: () => setComputing(null) });
+        router.post(
+            `${PAYROLL_URL}/periods/${periodId}/compute`,
+            {},
+            {
+                onSuccess: () => setReviewPeriod(null),
+                onFinish: () => setComputing(null),
+            },
+        );
     };
 
     // Group the year's periods by month.
@@ -111,7 +126,7 @@ export default function PayrollPage({ year, years, periods, ytd, next, activeEmp
                     </div>
                 </div>
 
-                {next && <NextUp next={next} periods={periods} today={today} canManage={canManage} canRun={canRun} computing={computing} onCompute={compute} />}
+                {next && <NextUp next={next} periods={periods} today={today} canCompute={canCompute} canRun={canRun} computing={computing} onCompute={openReview} />}
 
                 {/* Year to date (posted and paid runs) */}
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
@@ -159,8 +174,9 @@ export default function PayrollPage({ year, years, periods, ytd, next, activeEmp
                                                 period={p}
                                                 today={today}
                                                 canManage={canManage}
+                                                canCompute={canCompute}
                                                 computing={computing === p.id}
-                                                onCompute={() => compute(p.id)}
+                                                onCompute={() => setReviewPeriod(p)}
                                                 onEdit={() => setEditing(p)}
                                             />
                                         ))}
@@ -177,6 +193,16 @@ export default function PayrollPage({ year, years, periods, ytd, next, activeEmp
                     or below {peso(policy.minimumWage)} are treated as minimum wage (tax-exempt). Change these in <span className="font-mono">config/people.php</span>.
                 </p>
             </div>
+
+            {canCompute && (
+                <TimesheetReviewDialog
+                    period={reviewPeriod}
+                    open={reviewPeriod !== null}
+                    onOpenChange={(o) => !o && computing === null && setReviewPeriod(null)}
+                    onProceed={compute}
+                    proceeding={computing !== null}
+                />
+            )}
 
             {canManage && (
                 <>
@@ -224,7 +250,7 @@ function NextUp({
     next,
     periods,
     today,
-    canManage,
+    canCompute,
     canRun,
     computing,
     onCompute,
@@ -232,7 +258,7 @@ function NextUp({
     next: NonNullable<Props['next']>;
     periods: PeriodRow[];
     today: string;
-    canManage: boolean;
+    canCompute: boolean;
     canRun: boolean;
     computing: number | null;
     onCompute: (id: number) => void;
@@ -244,7 +270,7 @@ function NextUp({
 
     const action = (() => {
         if (!status) {
-            if (!canManage) return null;
+            if (!canCompute) return null;
             return (
                 <Button onClick={() => onCompute(next.id)} disabled={computing === next.id}>
                     {computing === next.id && <Loader2 className="size-4 animate-spin" />}
@@ -298,6 +324,7 @@ function PeriodItem({
     period: p,
     today,
     canManage,
+    canCompute,
     computing,
     onCompute,
     onEdit,
@@ -305,6 +332,7 @@ function PeriodItem({
     period: PeriodRow;
     today: string;
     canManage: boolean;
+    canCompute: boolean;
     computing: boolean;
     onCompute: () => void;
     onEdit: () => void;
@@ -359,26 +387,32 @@ function PeriodItem({
                         </Link>
                     </Button>
                 ) : (
-                    canManage && (
+                    (canCompute || canManage) && (
                         <>
-                            <Button size="sm" variant="outline" onClick={onCompute} disabled={computing}>
-                                {computing && <Loader2 className="size-3.5 animate-spin" />} Compute
-                            </Button>
-                            <Button size="icon" variant="ghost" className="size-8 text-muted-foreground" aria-label={`Edit ${p.code}`} onClick={onEdit}>
-                                <Pencil className="size-4" />
-                            </Button>
-                            <Button
-                                size="icon"
-                                variant="ghost"
-                                className="size-8 text-muted-foreground"
-                                aria-label={`Remove ${p.code}`}
-                                onClick={async () => {
-                                    const ok = await confirm({ title: `Remove pay period ${p.code}?`, description: 'The pay period is deleted. You can generate or add it again later.', confirmLabel: 'Remove', variant: 'destructive' });
-                                    if (ok) router.delete(`/payroll/periods/${p.id}`, { preserveScroll: true });
-                                }}
-                            >
-                                <Trash2 className="size-4" />
-                            </Button>
+                            {canCompute && (
+                                <Button size="sm" variant="outline" onClick={onCompute} disabled={computing}>
+                                    {computing && <Loader2 className="size-3.5 animate-spin" />} Compute
+                                </Button>
+                            )}
+                            {canManage && (
+                                <>
+                                    <Button size="icon" variant="ghost" className="size-8 text-muted-foreground" aria-label={`Edit ${p.code}`} onClick={onEdit}>
+                                        <Pencil className="size-4" />
+                                    </Button>
+                                    <Button
+                                        size="icon"
+                                        variant="ghost"
+                                        className="size-8 text-muted-foreground"
+                                        aria-label={`Remove ${p.code}`}
+                                        onClick={async () => {
+                                            const ok = await confirm({ title: `Remove pay period ${p.code}?`, description: 'The pay period is deleted. You can generate or add it again later.', confirmLabel: 'Remove', variant: 'destructive' });
+                                            if (ok) router.delete(`/payroll/periods/${p.id}`, { preserveScroll: true });
+                                        }}
+                                    >
+                                        <Trash2 className="size-4" />
+                                    </Button>
+                                </>
+                            )}
                         </>
                     )
                 )}

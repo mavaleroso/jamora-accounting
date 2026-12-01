@@ -3,6 +3,7 @@
 namespace Tests\Support;
 
 use App\Services\Optical\OpticalDatabase;
+use App\Services\Optical\OpticalInvoiceWriter;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -22,8 +23,13 @@ class OpticalPos
      */
     public static function create(bool $withSettings = true): void
     {
-        config(['database.connections.'.OpticalDatabase::CONNECTION => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => false]]);
+        config([
+            'database.connections.'.OpticalDatabase::CONNECTION => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => false],
+            'database.connections.'.OpticalInvoiceWriter::CONNECTION => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => false],
+        ]);
         DB::purge(OpticalDatabase::CONNECTION);
+        DB::purge(OpticalInvoiceWriter::CONNECTION);
+        DB::connection(OpticalInvoiceWriter::CONNECTION)->setPdo(DB::connection(OpticalDatabase::CONNECTION)->getPdo());
         $schema = Schema::connection(OpticalDatabase::CONNECTION);
 
         $schema->create('orders', function (Blueprint $t) {

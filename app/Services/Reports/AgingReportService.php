@@ -4,11 +4,14 @@ namespace App\Services\Reports;
 
 use App\Models\Bill;
 use App\Models\Invoice;
+use App\Models\InvoiceReceivable;
 use Illuminate\Support\Carbon;
 
 /**
  * Receivables / payables aging as of a date.
  *
+ * - For AR: ages each InvoiceReceivable share (Patient vs Payer such as PhilHealth YAKAP, Las Nieves, Capitol)
+ *   so split-payer invoices show each debtor's exact outstanding balance.
  * - Includes documents dated on or before the as-of date that were confirmed/posted.
  * - The balance is the document total less payments dated on or before the as-of date, so a past as-of date
  *   reproduces what was outstanding then.
@@ -21,12 +24,12 @@ class AgingReportService
 
     /**
      * @param  'ar'|'ap'  $type
-     * @return array{as_of: string, summary: list<array<string, mixed>>, details: list<array<string, mixed>>, totals: array<string, float>, overdue: float, party_count: int, document_count: int}
+     * @return array{as_of: string, cost_center_id: int|null, summary: list<array<string, mixed>>, details: list<array<string, mixed>>, totals: array<string, float>, overdue: float, party_count: int, document_count: int}
      */
-    public function build(string $type, string $asOf): array
+    public function build(string $type, string $asOf, ?int $costCenterId = null): array
     {
         $asOfDate = Carbon::parse($asOf)->startOfDay();
-        $documents = $type === 'ar' ? $this->invoices($asOf) : $this->bills($asOf);
+        $documents = $type === 'ar' ? $this->invoices($asOf, $costCenterId) : $this->bills($asOf);
 
         $details = [];
         $summary = [];
@@ -45,7 +48,14 @@ class AgingReportService
             $details[] = [...$doc, 'balance' => $balance, 'days_past_due' => $daysPast, 'bucket' => $bucket];
 
             $key = $doc['party_id'];
-            $summary[$key] ??= ['party_id' => $key, 'party_code' => $doc['party_code'], 'party_name' => $doc['party_name'], ...array_fill_keys([...self::BUCKETS, 'total'], 0.0), 'documents' => 0];
+            $summary[$key] ??= [
+                'party_id' => $key,
+                'party_code' => $doc['party_code'],
+                'party_name' => $doc['party_name'],
+                'role' => $doc['role'] ?? 'customer',
+                ...array_fill_keys([...self::BUCKETS, 'total'], 0.0),
+                'documents' => 0,
+            ];
             $summary[$key][$bucket] += $balance;
             $summary[$key]['total'] += $balance;
             $summary[$key]['documents']++;
@@ -62,6 +72,7 @@ class AgingReportService
 
         return [
             'as_of' => $asOfDate->toDateString(),
+            'cost_center_id' => $costCenterId,
             'summary' => array_map($round, $summary),
             'details' => $details,
             'totals' => $totals,
@@ -83,28 +94,80 @@ class AgingReportService
     }
 
     /** @return list<array<string, mixed>> */
-    protected function invoices(string $asOf): array
+    protected function invoices(string $asOf, ?int $costCenterId = null): array
     {
-        return Invoice::query()
-            ->with('partner:id,code,name')
-            ->withSum(['payments as paid_as_of' => fn ($q) => $q->whereDate('paid_date', '<=', $asOf)], 'amount')
+        $invoices = Invoice::query()
+            ->with([
+                'partner:id,code,name',
+                'costCenter:id,code,name',
+                'receivables.partner:id,code,name',
+                'payments' => fn ($q) => $q->whereDate('paid_date', '<=', $asOf),
+            ])
             ->whereIn('status', ['confirmed', 'partially_paid', 'paid'])
             ->whereDate('invoice_date', '<=', $asOf)
-            ->get()
-            ->map(fn (Invoice $i) => [
+            ->when($costCenterId, fn ($q) => $q->where('cost_center_id', $costCenterId))
+            ->get();
+
+        $rows = [];
+        foreach ($invoices as $i) {
+            if ($i->receivables->isNotEmpty()) {
+                foreach ($i->receivables as $rec) {
+                    if ($rec->status === 'void' || (float) $rec->amount_billed <= 0) {
+                        continue;
+                    }
+
+                    $paidAsOf = (float) $i->payments
+                        ->filter(function ($p) use ($rec, $i) {
+                            if ($p->invoice_receivable_id) {
+                                return (int) $p->invoice_receivable_id === (int) $rec->id;
+                            }
+                            if ($p->partner_id) {
+                                return (int) $p->partner_id === (int) $rec->partner_id;
+                            }
+
+                            return $i->receivables->count() === 1;
+                        })
+                        ->sum('amount');
+
+                    $rows[] = [
+                        'id' => $i->id,
+                        'receivable_id' => $rec->id,
+                        'number' => $i->invoice_no,
+                        'external_ref' => $i->bir_si_or_no,
+                        'branch' => $i->costCenter?->name ?? '—',
+                        'party_id' => $rec->partner_id,
+                        'party_code' => $rec->partner?->code,
+                        'party_name' => $rec->partner?->name ?? '—',
+                        'role' => $rec->role,
+                        'doc_date' => $i->invoice_date?->toDateString(),
+                        'due_date' => $i->due_date?->toDateString(),
+                        'total' => (float) $rec->amount_billed,
+                        'paid_as_of' => $paidAsOf,
+                        'url' => "/billing/invoices/{$i->id}",
+                    ];
+                }
+
+                continue;
+            }
+
+            $rows[] = [
                 'id' => $i->id,
                 'number' => $i->invoice_no,
                 'external_ref' => $i->bir_si_or_no,
+                'branch' => $i->costCenter?->name ?? '—',
                 'party_id' => $i->partner_id,
                 'party_code' => $i->partner?->code,
                 'party_name' => $i->partner?->name ?? '—',
+                'role' => 'patient',
                 'doc_date' => $i->invoice_date?->toDateString(),
                 'due_date' => $i->due_date?->toDateString(),
                 'total' => (float) $i->total_amount,
-                'paid_as_of' => (float) $i->paid_as_of,
+                'paid_as_of' => (float) $i->payments->sum('amount'),
                 'url' => "/billing/invoices/{$i->id}",
-            ])
-            ->all();
+            ];
+        }
+
+        return $rows;
     }
 
     /** @return list<array<string, mixed>> */

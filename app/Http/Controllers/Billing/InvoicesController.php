@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Billing;
 
 use App\Http\Controllers\Controller;
 use App\Models\BankAccount;
+use App\Models\CostCenter;
 use App\Models\CustomerDeposit;
 use App\Models\InventoryItem;
 use App\Models\Invoice;
@@ -11,7 +12,11 @@ use App\Models\InvoicePayment;
 use App\Models\Partner;
 use App\Services\Accounting\CashMovementService;
 use App\Services\Billing\InvoiceService;
+use App\Services\Optical\OpticalRouter;
+use App\Services\Optical\OpticalSource;
 use App\Support\EntityContext;
+use App\Support\SystemSettings;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -23,41 +28,79 @@ class InvoicesController extends Controller
 {
     public const STATUSES = ['draft', 'confirmed', 'partially_paid', 'paid', 'void'];
 
-    public function __construct(protected InvoiceService $invoiceService) {}
+    public function __construct(
+        protected InvoiceService $invoiceService,
+        protected OpticalSource $opticalSource,
+        protected OpticalRouter $opticalRouter,
+    ) {}
 
     public function index(Request $request): Response
     {
+        $tab = $request->get('tab') === 'queue' ? 'queue' : 'invoices';
         $filters = [
+            'tab' => $tab,
             'search' => trim((string) $request->get('search', '')),
             'status' => $request->get('status'),
             'pricing_type' => $request->get('pricing_type'),
+            'cost_center_id' => $request->integer('cost_center_id') ?: null,
             'date_from' => $request->get('date_from'),
             'date_to' => $request->get('date_to'),
             'overdue' => $request->boolean('overdue'),
+            'queue_search' => trim((string) $request->get('queue_search', '')),
+            'queue_branch' => trim((string) $request->get('queue_branch', '')),
         ];
         $pageSize = $this->perPage($request);
         $today = Carbon::now('Asia/Manila')->toDateString();
 
         $query = Invoice::query()
-            ->with('partner:id,code,name,type')
+            ->with(['partner:id,code,name,type', 'costCenter:id,code,name', 'receivables.partner:id,code,name'])
             ->when($filters['search'] !== '', fn ($q) => $q->where(function ($q) use ($filters) {
                 $term = "%{$filters['search']}%";
                 $q->where('invoice_no', 'like', $term)
                     ->orWhere('bir_si_or_no', 'like', $term)
-                    ->orWhereHas('partner', fn ($p) => $p->where('name', 'like', $term)->orWhere('code', 'like', $term));
+                    ->orWhere('job_slip_no', 'like', $term)
+                    ->orWhereHas('partner', fn ($p) => $p->where('name', 'like', $term)->orWhere('code', 'like', $term))
+                    ->orWhereHas('receivables.partner', fn ($p) => $p->where('name', 'like', $term)->orWhere('code', 'like', $term));
             }))
             ->when(in_array($filters['status'], self::STATUSES, true), fn ($q) => $q->where('status', $filters['status']))
             ->when(in_array($filters['pricing_type'], ['retail', 'wholesale'], true), fn ($q) => $q->where('pricing_type', $filters['pricing_type']))
+            ->when($filters['cost_center_id'], fn ($q, $cc) => $q->where('cost_center_id', $cc))
             ->when($filters['date_from'], fn ($q, $d) => $q->whereDate('invoice_date', '>=', $d))
             ->when($filters['date_to'], fn ($q, $d) => $q->whereDate('invoice_date', '<=', $d))
             ->when($filters['overdue'], fn ($q) => $q->whereIn('status', ['confirmed', 'partially_paid'])->whereDate('due_date', '<', $today));
 
-        $open = Invoice::query()->whereIn('status', ['confirmed', 'partially_paid']);
+        $open = Invoice::query()
+            ->whereIn('status', ['confirmed', 'partially_paid'])
+            ->when($filters['cost_center_id'], fn ($q, $cc) => $q->where('cost_center_id', $cc));
         $monthStart = Carbon::now('Asia/Manila')->startOfMonth()->toDateString();
+
+        $currentEntity = app(EntityContext::class)->current();
+        $opticalMap = is_array($currentEntity?->settings) ? ($currentEntity->settings['optical_map'] ?? null) : null;
+        $opticalConnected = $this->opticalSource->isConfigured() && $this->opticalSource->problem() === null;
+        $opticalQueue = ['orders' => [], 'total' => 0];
+        if ($opticalConnected) {
+            [$excludeIds, $excludeSlips] = $this->billedOpticalReferences();
+            $opticalQueue = $this->opticalSource->unbilledOrders([
+                'search' => $filters['queue_search'],
+                'branch' => $filters['queue_branch'],
+                'entity_code' => $currentEntity?->code,
+                'optical_map' => is_string($opticalMap) ? $opticalMap : null,
+                'exclude_ids' => $excludeIds,
+                'exclude_slips' => $excludeSlips,
+                'limit' => 50,
+            ]);
+        }
+
+        $queueScopeLabel = $this->queueScopeLabel($currentEntity?->code, is_string($opticalMap) ? $opticalMap : null);
 
         return Inertia::render('billing/invoices/page', [
             'invoices' => $query->orderByDesc('invoice_date')->orderByDesc('id')->paginate($pageSize)->withQueryString(),
             'filters' => $filters,
+            'costCenters' => CostCenter::query()->where('is_active', true)->orderBy('code')->get(['id', 'code', 'name']),
+            'opticalConnected' => $opticalConnected,
+            'opticalQueue' => $opticalQueue['orders'],
+            'opticalQueueTotal' => $opticalQueue['total'],
+            'opticalQueueScopeLabel' => $queueScopeLabel,
             'summary' => [
                 'outstanding' => round((float) (clone $open)->sum('balance_due'), 2),
                 'overdue' => round((float) (clone $open)->whereDate('due_date', '<', $today)->sum('balance_due'), 2),
@@ -72,17 +115,132 @@ class InvoicesController extends Controller
         ]);
     }
 
-    public function create(): Response
+    public function create(Request $request): Response|RedirectResponse
     {
+        $costCenters = CostCenter::query()->where('is_active', true)->orderBy('code')->get(['id', 'code', 'name']);
+        $prefillOrder = null;
+
+        $requestedOrderId = $request->integer('optical_order_id') ?: null;
+        $requestedSlip = trim((string) $request->query('job_slip_no', ''));
+
+        if (($requestedOrderId || $requestedSlip !== '') && $this->opticalSource->isConfigured()) {
+            $order = $requestedOrderId
+                ? ($this->opticalSource->ordersById([$requestedOrderId])[0] ?? null)
+                : $this->opticalSource->findOrderBySlip($requestedSlip);
+
+            if ($order) {
+                $currentEntity = app(EntityContext::class)->current();
+                $expectedEntity = $this->expectedEntityForOrder($order);
+                if ($currentEntity && $expectedEntity && (int) $expectedEntity->id !== (int) $currentEntity->id) {
+                    $scopeText = ! empty($order['is_wholesale_order']) ? 'Wholesale' : ($order['branch'] ?: 'Retail');
+
+                    return redirect()
+                        ->route('billing.invoices.index', ['tab' => 'queue'])
+                        ->with('status', "Optical POS order {$order['ts_no']} ({$scopeText}) belongs to {$expectedEntity->name}. Switch company to {$expectedEntity->name} to bill it.");
+                }
+
+                $existing = Invoice::query()
+                    ->withoutGlobalScope('entity')
+                    ->with('entity:id,name')
+                    ->where('status', '!=', 'void')
+                    ->where(function ($q) use ($order): void {
+                        $q->where('optical_order_id', (int) $order['id'])
+                            ->orWhere(fn ($sq) => $sq->where('source_system', 'optical')->where('source_id', (string) $order['id']));
+                        if (! empty($order['ts_no'])) {
+                            $q->orWhere('job_slip_no', (string) $order['ts_no']);
+                        }
+                    })
+                    ->first(['id', 'entity_id', 'invoice_no']);
+
+                if ($existing) {
+                    if ($currentEntity && (int) $existing->entity_id === (int) $currentEntity->id) {
+                        return redirect()
+                            ->route('billing.invoices.show', $existing)
+                            ->with('status', "Optical POS order {$order['ts_no']} is already billed on invoice {$existing->invoice_no}.");
+                    }
+
+                    return redirect()
+                        ->route('billing.invoices.index', ['tab' => 'queue'])
+                        ->with('status', "Optical POS order {$order['ts_no']} is already billed under ".($existing->entity?->name ?? 'another company')." on invoice {$existing->invoice_no}.");
+                }
+
+                $prefillOrder = $this->buildPrefillFromOpticalOrder($order, $costCenters);
+            }
+        }
+
+        if ($prefillOrder === null) {
+            return redirect()
+                ->route('billing.invoices.index', ['tab' => 'queue'])
+                ->with('status', 'Sales invoices must be issued from an Optical POS order. Select an unbilled order from the Ready to Bill queue.');
+        }
+
+        $localItems = InventoryItem::query()
+            ->where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'sku', 'name', 'category', 'selling_price', 'wholesale_price', 'unit_cost', 'qty_on_hand'])
+            ->map(fn (InventoryItem $i) => [
+                'id' => $i->id,
+                'sku' => $i->sku,
+                'name' => $i->name,
+                'line_type' => 'product',
+                'category' => $i->category,
+                'selling_price' => (string) $i->selling_price,
+                'wholesale_price' => $i->wholesale_price !== null ? (string) $i->wholesale_price : null,
+                'unit_cost' => (string) ($i->unit_cost ?? '0.00'),
+                'qty_on_hand' => (string) $i->qty_on_hand,
+            ])
+            ->values()
+            ->all();
+
+        // Direct database read from the optical database (OpticalDatabase::catalogItems) when configured
+        $opticalCatalog = $this->opticalSource->isConfigured() ? $this->opticalSource->catalogItems() : [];
+
         return Inertia::render('billing/invoices/form/page', [
             'partners' => Partner::query()->where('is_active', true)->orderBy('name')->get(['id', 'code', 'name', 'type']),
-            'items' => InventoryItem::query()
-                ->where('is_active', true)
-                ->orderBy('name')
-                ->get(['id', 'sku', 'name', 'category', 'selling_price', 'wholesale_price', 'qty_on_hand']),
+            'costCenters' => $costCenters,
+            'items' => array_merge($localItems, $opticalCatalog),
+            'bankAccounts' => $this->bankAccounts(),
+            'paymentMethods' => CashMovementService::METHODS,
             'vatRate' => (float) config('accounting.vat_rate', 0.12),
             'seniorDiscountRate' => InvoiceService::SENIOR_PWD_DISCOUNT_RATE,
+            'regularDiscountApprovalThresholdPct' => app(SystemSettings::class)->regularDiscountApprovalThresholdPct(),
+            'canApproveDiscounts' => (bool) request()->user()?->can('journals.approve'),
             'nextInvoiceNo' => $this->nextInvoiceNo(),
+            'prefillOrder' => $prefillOrder,
+        ]);
+    }
+
+    /**
+     * Direct database lookup of a Job Slip / Order (ts_no) from the optical database to prefill the Sales Invoice form.
+     */
+    public function lookupJobSlip(Request $request): JsonResponse
+    {
+        $slipNo = trim((string) $request->query('job_slip_no', ''));
+        if ($slipNo === '') {
+            return response()->json(['order' => null]);
+        }
+
+        $order = $this->opticalSource->findOrderBySlip($slipNo);
+        if (! $order) {
+            return response()->json(['order' => null]);
+        }
+
+        $currentEntity = app(EntityContext::class)->current();
+        $expectedEntity = $this->expectedEntityForOrder($order);
+        if ($currentEntity && $expectedEntity && (int) $expectedEntity->id !== (int) $currentEntity->id) {
+            $scopeText = ! empty($order['is_wholesale_order']) ? 'Wholesale' : ($order['branch'] ?: 'Retail');
+
+            return response()->json([
+                'order' => null,
+                'error' => "Job slip {$order['ts_no']} ({$scopeText}) belongs to {$expectedEntity->name}. Switch company to {$expectedEntity->name} to bill it.",
+            ]);
+        }
+
+        $costCenters = CostCenter::query()->where('is_active', true)->orderBy('code')->get(['id', 'code', 'name']);
+
+        return response()->json([
+            'order' => $order,
+            'prefill' => $this->buildPrefillFromOpticalOrder($order, $costCenters),
         ]);
     }
 
@@ -90,46 +248,102 @@ class InvoicesController extends Controller
     {
         $entityId = app(EntityContext::class)->id();
 
+        $hasBranches = CostCenter::query()->where('is_active', true)->exists();
+
         $data = $request->validate([
+            'cost_center_id' => [$hasBranches ? 'required' : 'nullable', 'integer', Rule::exists('cost_centers', 'id')->where('entity_id', $entityId)],
             'partner_id' => ['required', 'integer', 'exists:partners,id'],
             'invoice_no' => ['required', 'string', 'max:100', Rule::unique('invoices', 'invoice_no')->where('entity_id', $entityId)],
             'bir_si_or_no' => ['nullable', 'string', 'max:100'],
+            'job_slip_no' => ['nullable', 'string', 'max:100'],
+            'optical_order_id' => ['required', 'integer'],
             'invoice_date' => ['required', 'date'],
             'due_date' => ['nullable', 'date', 'after_or_equal:invoice_date'],
             'pricing_type' => ['required', 'string', 'in:retail,wholesale'],
             'is_senior_pwd' => ['boolean'],
             'is_vat_exempt' => ['boolean'],
+            'senior_pwd_name' => ['nullable', 'string', 'max:180'],
+            'senior_pwd_id_no' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string'],
+            'patient_share' => ['nullable', 'numeric', 'min:0'],
+            'payers' => ['nullable', 'array'],
+            'payers.*.partner_id' => ['required_with:payers.*.amount', 'nullable', 'integer', 'exists:partners,id'],
+            'payers.*.amount' => ['nullable', 'numeric', 'min:0'],
+            'post_immediately' => ['nullable', 'boolean'],
+            'amount_paid_today' => ['nullable', 'numeric', 'min:0'],
+            'payment_payer_id_today' => ['nullable', 'integer', 'exists:partners,id'],
+            'payment_method_today' => ['nullable', 'string', Rule::in(CashMovementService::LEGACY_METHODS)],
+            'payment_reference_today' => ['nullable', 'string', 'max:120'],
+            'cheque_bank_today' => ['nullable', 'string', 'max:120'],
+            'cheque_date_today' => ['nullable', 'date'],
+            'bank_account_id_today' => ['nullable', 'integer', 'exists:bank_accounts,id'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.description' => ['required', 'string', 'max:255'],
             'lines.*.line_type' => ['required', 'string', 'in:product,service,edging,repair,eye_exam'],
-            'lines.*.inventory_item_id' => ['nullable', 'integer', 'exists:inventory_items,id'],
+            'lines.*.inventory_item_id' => ['nullable'],
+            'lines.*.optical_item_ref' => ['nullable', 'string', 'max:120'],
             'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
             'lines.*.unit_price' => ['required', 'numeric', 'min:0'],
+            'lines.*.discount_type' => ['nullable', 'string', Rule::in(InvoiceService::DISCOUNT_TYPES)],
+            'lines.*.discount_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'lines.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'lines.*.discount_reason' => ['nullable', 'string', 'max:255'],
+            'lines.*.unit_cost' => ['nullable', 'numeric', 'min:0'],
             'lines.*.tax_code_id' => ['nullable', 'integer', 'exists:tax_codes,id'],
             'lines.*.notes' => ['nullable', 'string', 'max:500'],
-        ], [], ['lines.*.description' => 'line description', 'lines.*.quantity' => 'quantity', 'lines.*.unit_price' => 'unit price']);
+        ], [
+            'optical_order_id.required' => 'Sales invoices can only be issued from an existing Optical POS order.',
+        ], ['lines.*.description' => 'line description', 'lines.*.quantity' => 'quantity', 'lines.*.unit_price' => 'unit price']);
+
+        if ($this->opticalSource->isConfigured()) {
+            $posOrder = $this->opticalSource->ordersById([(int) $data['optical_order_id']])[0] ?? null;
+            if (! $posOrder || ! empty($posOrder['deleted_at'])) {
+                return back()->withErrors([
+                    'optical_order_id' => 'The selected Optical POS order was not found or has been deleted.',
+                ])->withInput();
+            }
+
+            $currentEntity = app(EntityContext::class)->current();
+            $expectedEntity = $this->expectedEntityForOrder($posOrder);
+            if ($currentEntity && $expectedEntity && (int) $expectedEntity->id !== (int) $currentEntity->id) {
+                return back()->withErrors([
+                    'optical_order_id' => "Optical POS order {$posOrder['ts_no']} belongs to {$expectedEntity->name}. Switch company to {$expectedEntity->name} to bill it.",
+                ])->withInput();
+            }
+        }
 
         $lines = $data['lines'];
         unset($data['lines']);
 
         $data['is_senior_pwd'] = (bool) ($data['is_senior_pwd'] ?? false);
-        // Senior/PWD sales are VAT-exempt by law.
         $data['is_vat_exempt'] = $data['is_senior_pwd'] || (bool) ($data['is_vat_exempt'] ?? false);
         $data['due_date'] ??= $data['invoice_date'];
 
         $invoice = $this->invoiceService->create($data, $lines, (int) $request->user()->id);
 
-        return redirect()->route('billing.invoices.show', $invoice)->with('status', 'Invoice '.$invoice->invoice_no.' saved as draft.');
+        $exceededDiscount = $invoice->status === 'draft' && ! empty($data['post_immediately'])
+            ? $this->invoiceService->exceedsRegularDiscountThreshold($invoice)
+            : null;
+
+        $statusMsg = match (true) {
+            $exceededDiscount !== null => "Invoice {$invoice->invoice_no} saved as draft for owner approval (Regular discount {$exceededDiscount}% exceeds limit).",
+            $invoice->status === 'draft' => "Invoice {$invoice->invoice_no} saved as draft.",
+            default => "Invoice {$invoice->invoice_no} posted to the books.",
+        };
+
+        return redirect()->route('billing.invoices.show', $invoice)->with('status', $statusMsg);
     }
 
     public function show(Invoice $invoice): Response
     {
         $invoice->load([
             'partner',
+            'costCenter:id,code,name',
             'lines',
+            'receivables.partner:id,code,name,type',
             'payments' => fn ($q) => $q->orderBy('paid_date')->orderBy('id'),
+            'payments.partner:id,code,name',
+            'payments.collectionReceipt:id,receipt_no,tax_withheld,bir_2307_received,cheque_bank,cheque_date',
             'payments.bankAccount:id,code,name',
             'journalEntry:id,entry_no,status',
         ]);
@@ -158,11 +372,17 @@ class InvoicesController extends Controller
         $payment = $request->validate([
             'paid_date' => ['required', 'date'],
             'amount' => ['required', 'numeric', 'min:0.01'],
-            'payment_method' => ['required', 'string', Rule::in(CashMovementService::METHODS)],
-            'reference' => [Rule::requiredIf(in_array($request->input('payment_method'), ['check', 'gcash', 'card', 'bank_transfer'], true)), 'nullable', 'string', 'max:100'],
+            'tax_withheld' => ['nullable', 'numeric', 'min:0'],
+            'bir_2307_received' => ['nullable', 'boolean'],
+            'invoice_receivable_id' => ['nullable', 'integer', 'exists:invoice_receivables,id'],
+            'partner_id' => ['nullable', 'integer', 'exists:partners,id'],
+            'payment_method' => ['required', 'string', Rule::in(CashMovementService::LEGACY_METHODS)],
+            'reference' => [Rule::requiredIf(in_array($request->input('payment_method'), ['cheque', 'check', 'pdc', 'gcash', 'card', 'bank_transfer'], true)), 'nullable', 'string', 'max:120'],
+            'cheque_bank' => ['nullable', 'string', 'max:120'],
+            'cheque_date' => ['nullable', 'date'],
             'bank_account_id' => ['nullable', 'integer', 'exists:bank_accounts,id'],
         ], [
-            'reference.required' => 'Enter the check, GCash, card approval or transfer reference number.',
+            'reference.required' => 'Enter the cheque, GCash, card approval or transfer reference number.',
         ]);
 
         $this->invoiceService->collect($invoice, $payment, (int) $request->user()->id);
@@ -188,6 +408,7 @@ class InvoicesController extends Controller
     {
         abort_unless($invoice->status === 'draft', 422, 'Only draft invoices can be deleted.');
 
+        $invoice->receivables()->delete();
         $invoice->lines()->delete();
         $invoice->delete();
 
@@ -201,10 +422,192 @@ class InvoicesController extends Controller
 
     protected function nextInvoiceNo(): string
     {
-        $prefix = 'INV-'.Carbon::now('Asia/Manila')->format('Ym').'-';
+        $prefix = 'SI-'.Carbon::now('Asia/Manila')->format('Ym').'-';
         $last = Invoice::query()->withTrashed()->where('invoice_no', 'like', $prefix.'%')->orderByDesc('invoice_no')->value('invoice_no');
         $next = $last ? ((int) substr($last, strlen($prefix))) + 1 : 1;
 
         return $prefix.str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+    }
+
+    /**
+     * Optical POS order IDs and Job Slip numbers already billed on any non-void invoice across companies,
+     * preventing already-invoiced POS orders from reappearing in another company's Ready-to-Bill queue.
+     *
+     * @return array{0: list<int>, 1: list<string>}
+     */
+    protected function billedOpticalReferences(): array
+    {
+        $rows = Invoice::query()
+            ->withoutGlobalScope('entity')
+            ->where('status', '!=', 'void')
+            ->where(function ($q): void {
+                $q->whereNotNull('optical_order_id')
+                    ->orWhereNotNull('job_slip_no')
+                    ->orWhere(fn ($sq) => $sq->where('source_system', 'optical')->whereNotNull('source_id'));
+            })
+            ->get(['optical_order_id', 'job_slip_no', 'source_system', 'source_id']);
+
+        $ids = [];
+        $slips = [];
+        foreach ($rows as $row) {
+            if ($row->optical_order_id) {
+                $ids[] = (int) $row->optical_order_id;
+            }
+            if ($row->source_system === 'optical' && is_numeric($row->source_id)) {
+                $ids[] = (int) $row->source_id;
+            }
+            if (filled($row->job_slip_no)) {
+                $slips[] = trim((string) $row->job_slip_no);
+            }
+        }
+
+        return [array_values(array_unique($ids)), array_values(array_unique($slips))];
+    }
+
+    protected function queueScopeLabel(?string $entityCode, ?string $opticalMap): string
+    {
+        $wholesaleEntity = (string) config('optical.wholesale_entity', 'JAM_OPTICUS');
+        if ($entityCode === $wholesaleEntity || strtolower((string) $opticalMap) === 'wholesale') {
+            return 'Wholesale POS orders';
+        }
+
+        if ($opticalMap !== null && trim($opticalMap) !== '') {
+            return "{$opticalMap} retail POS orders";
+        }
+
+        return 'Retail POS orders';
+    }
+
+    /**
+     * Resolve the owning company for an optical-new order when it is explicitly wholesale or matches a mapped branch.
+     *
+     * @param  array<string, mixed>  $order
+     */
+    protected function expectedEntityForOrder(array $order): ?\App\Models\Entity
+    {
+        $code = null;
+        if (! empty($order['is_wholesale_order'])) {
+            $code = (string) config('optical.wholesale_entity', 'JAM_OPTICUS');
+        } else {
+            $branch = strtolower(trim((string) ($order['branch'] ?? '')));
+            $map = (array) config('optical.branch_entities', []);
+            if ($branch !== '' && isset($map[$branch])) {
+                $code = (string) $map[$branch];
+            }
+        }
+
+        if ($code === null) {
+            return null;
+        }
+
+        return \App\Models\Entity::query()->where('code', $code)->first();
+    }
+
+    /**
+     * Transform a live optical-new order into prefill data for the Sales Invoice form.
+     *
+     * @param  array<string, mixed>  $order
+     * @param  \Illuminate\Support\Collection<int, CostCenter>  $costCenters
+     * @return array<string, mixed>
+     */
+    protected function buildPrefillFromOpticalOrder(array $order, $costCenters): array
+    {
+        $entity = app(EntityContext::class)->current();
+        $partner = $entity ? $this->opticalRouter->partnerFor($order, $entity) : null;
+
+        // Match branch string (e.g. "A.JAMORA") against active cost centers.
+        $branchRaw = strtolower(trim((string) ($order['branch'] ?? '')));
+        $branchNorm = preg_replace('/[^a-z0-9]/', '', $branchRaw) ?? '';
+        $matchedCostCenter = $costCenters->first(function (CostCenter $cc) use ($branchRaw, $branchNorm): bool {
+            if ($branchRaw === '') {
+                return false;
+            }
+            $nameNorm = preg_replace('/[^a-z0-9]/', '', strtolower($cc->name)) ?? '';
+            $codeNorm = preg_replace('/[^a-z0-9]/', '', strtolower($cc->code)) ?? '';
+
+            return $nameNorm === $branchNorm
+                || $codeNorm === $branchNorm
+                || ($branchNorm !== '' && (str_contains($nameNorm, $branchNorm) || str_contains($branchNorm, $nameNorm)));
+        }) ?? $costCenters->first();
+
+        $isSenior = $this->opticalRouter->isVatExempt($order);
+        $lines = [];
+        foreach ((array) ($order['items'] ?? []) as $item) {
+            $isService = ! empty($item['is_service']);
+            $label = trim((string) ($item['product_label'] ?? 'Item')) ?: 'Item';
+            $lower = strtolower($label);
+            $lineType = ! $isService ? 'product' : match (true) {
+                str_contains($lower, 'repair') => 'repair',
+                str_contains($lower, 'edging') => 'edging',
+                str_contains($lower, 'exam') || str_contains($lower, 'consult') || str_contains($lower, 'check') => 'eye_exam',
+                default => 'service',
+            };
+
+            $qty = max(1, (int) ($item['quantity'] ?? 1));
+            $gross = (float) ($item['gross_amount'] ?? $item['amount'] ?? 0);
+            $unitPrice = round($gross / $qty, 2);
+            $lineDiscount = round((float) ($item['discount_amount'] ?? 0), 2);
+            $stockType = (string) ($item['stock_type'] ?? '');
+            $productCode = trim((string) ($item['product_code'] ?? ''));
+
+            $opticalItemRef = $isService && ! empty($item['products_id'])
+                ? 'opt:service:'.(int) $item['products_id']
+                : ($stockType !== '' && $productCode !== '' ? "opt:{$stockType}:{$productCode}" : null);
+
+            $discountType = 'none';
+            $discountAmount = '0.00';
+            $discountReason = '';
+            if ($isSenior) {
+                $discountType = 'senior_pwd';
+            } elseif ($lineDiscount > 0) {
+                $discountType = 'regular';
+                $discountAmount = number_format($lineDiscount, 2, '.', '');
+                $discountReason = trim((string) ($order['category'] ?? '')) !== ''
+                    ? 'POS discount ('.$order['category'].')'
+                    : 'POS order discount';
+            }
+
+            $lines[] = [
+                'line_type' => $lineType,
+                'inventory_item_id' => $opticalItemRef ?? '',
+                'optical_item_ref' => $opticalItemRef,
+                'description' => $label,
+                'quantity' => (string) $qty,
+                'unit_price' => number_format($unitPrice, 2, '.', ''),
+                'discount_type' => $discountType,
+                'discount_mode' => 'amount',
+                'discount_rate' => '',
+                'discount_amount' => $discountAmount,
+                'discount_reason' => $discountReason,
+                'unit_cost' => number_format((float) ($item['unit_cost'] ?? 0), 2, '.', ''),
+                'notes' => '',
+            ];
+        }
+
+        $releaseDate = $this->opticalRouter->businessDate($order['delivered_at'] ?? null)
+            ?? Carbon::now('Asia/Manila')->toDateString();
+
+        $walkinNote = empty($order['patient_id']) && ! empty($order['walkin_name'])
+            ? 'Walk-in patient: '.$order['walkin_name']
+            : '';
+
+        return [
+            'id' => (int) $order['id'],
+            'ts_no' => (string) ($order['ts_no'] ?? ''),
+            'branch' => (string) ($order['branch'] ?? ''),
+            'customer_name' => (string) ($order['customer_name'] ?? 'Walk-in'),
+            'is_wholesale_order' => (bool) ($order['is_wholesale_order'] ?? false),
+            'payable_total' => (string) ($order['payable_total'] ?? '0.00'),
+            'amount_paid' => (string) ($order['amount_paid'] ?? '0.00'),
+            'payment_status' => (string) ($order['payment_status'] ?? 'unpaid'),
+            'category' => $order['category'] ?? null,
+            'is_senior_pwd' => $isSenior,
+            'partner_id' => $partner?->id,
+            'partner_name' => $partner?->name,
+            'cost_center_id' => $matchedCostCenter?->id,
+            'invoice_date' => $releaseDate,
+            'notes' => $walkinNote,
+            'lines' => $lines,
+        ];
     }
 }

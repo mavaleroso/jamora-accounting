@@ -14,8 +14,10 @@ type Open = { open: boolean; onOpenChange: (open: boolean) => void };
 function effect(item: RequestItem): string {
     const d = item.details;
     switch (item.kind) {
-        case 'leave':
-            return `${d.half_day ? 'Half a day' : fmtDays(d.days)} will be deducted from the balance and the dates marked as leave on the time record.`;
+        case 'leave': {
+            const amount = d.half_day && (d.days ?? 0) <= 0.5 ? 'Half a day' : fmtDays(d.days);
+            return `${amount} will be deducted from the balance and the dates marked as leave on the time record.`;
+        }
         case 'overtime':
             return 'Approves overtime for this day. All overtime the time clock records past the shift is paid once the day’s accomplishment report is written.';
         case 'correction':

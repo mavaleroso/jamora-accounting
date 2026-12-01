@@ -28,6 +28,8 @@ class JournalEntryResource extends JsonResource
             'entry_date' => $this->entry_date?->toDateString(),
             'reference' => $this->reference,
             'memo' => $this->memo,
+            'attachment_name' => $this->attachment_name,
+            'attachment_url' => $this->attachment_path ? "/accounting/journal-entries/{$this->id}/attachment" : null,
             'status' => $this->status,
             'total_debit' => (float) $this->total_debit,
             'total_credit' => (float) $this->total_credit,
@@ -87,6 +89,7 @@ class JournalEntryResource extends JsonResource
                         'code' => $line->costCenter->code,
                         'name' => $line->costCenter->name,
                     ] : null,
+                    'partner_id' => $line->partner_id,
                 ])->values()->all();
             }),
             'created_at' => $this->created_at

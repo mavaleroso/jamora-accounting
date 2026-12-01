@@ -1,3 +1,4 @@
+import { ActiveCompanyHeader } from '@/components/active-company-header';
 import { AppContent } from '@/components/app-content';
 import { AppFooter } from '@/components/app-footer';
 import { AppShell } from '@/components/app-shell';
@@ -34,6 +35,7 @@ export default function AppSidebarLayout({ children, breadcrumbs = [] }: AppLayo
             <AppContent variant="sidebar" className={cn('overflow-x-clip', TAB_BAR_SPACING)}>
                 <AppSidebarHeader breadcrumbs={breadcrumbs} />
                 <EmployeeViewBanner />
+                <ActiveCompanyHeader />
                 <div data-page-content className={cn(shellWidthClass(contentWidth), 'flex flex-1 flex-col')}>
                     {children}
                 </div>

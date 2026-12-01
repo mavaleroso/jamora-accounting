@@ -31,14 +31,20 @@ class LeaveService
 
     /**
      * Validation rules for filing a leave request (employee_id is resolved by the caller).
+     * Supports either a `date_ranges` list (each with start_date, end_date, optional half_day)
+     * or a single legacy `start_date` / `end_date` / `half_day` pair.
      */
     public function rules(): array
     {
         return [
             'leave_type_id' => ['nullable', 'exists:leave_types,id'],
             'leave_type' => ['nullable', 'string'],
-            'start_date' => ['required', 'date'],
-            'end_date' => ['required', 'date', 'after_or_equal:start_date'],
+            'date_ranges' => ['nullable', 'array', 'min:1', 'max:31'],
+            'date_ranges.*.start_date' => ['required_with:date_ranges', 'date'],
+            'date_ranges.*.end_date' => ['required_with:date_ranges', 'date', 'after_or_equal:date_ranges.*.start_date'],
+            'date_ranges.*.half_day' => ['nullable', 'in:am,pm'],
+            'start_date' => ['required_without:date_ranges', 'nullable', 'date'],
+            'end_date' => ['required_without:date_ranges', 'nullable', 'date', 'after_or_equal:start_date'],
             'half_day' => ['nullable', 'in:am,pm'],
             'reason' => ['required', 'string', 'max:500'],
             'attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp,heic', 'max:5120'], // 5MB
@@ -89,25 +95,16 @@ class LeaveService
             ]);
         }
 
-        // Half day can only be applied to single day filings
-        if ($halfDay && ! $start->equalTo($end)) {
-            throw ValidationException::withMessages([
-                'half_day' => 'Half-day selection is only allowed for single-day leave requests.',
-            ]);
-        }
-
         if ($halfDay && ! $leaveType->allow_half_day) {
             throw ValidationException::withMessages([
                 'half_day' => "{$leaveType->name} does not allow half-day filings.",
             ]);
         }
 
-        if ($halfDay) {
-            return 0.5;
-        }
+        $perDay = $halfDay ? 0.5 : 1.0;
 
         if ($leaveType->counts_calendar_days) {
-            return (float) ($start->diffInDays($end) + 1);
+            return (float) (($start->diffInDays($end) + 1) * $perDay);
         }
 
         $period = CarbonPeriod::create($start, $end);
@@ -125,10 +122,10 @@ class LeaveService
                 continue;
             }
 
-            $days += 1.0;
+            $days += $perDay;
         }
 
-        return $days;
+        return round($days, 1);
     }
 
     /**
@@ -444,6 +441,232 @@ class LeaveService
             }
 
             return $leaveRequest;
+        });
+    }
+
+    /**
+     * File one or more leave date ranges submitted together (e.g. Mon–Tue whole day + Wed morning).
+     * All ranges are validated together (no self-overlap, combined totals checked against notice,
+     * per-filing cap, attachment threshold and leave balance) and created atomically in one transaction.
+     *
+     * @param  list<array{start_date: string, end_date: string, half_day?: ?string}>  $ranges
+     * @param  array{reason?: string, attachment_path?: ?string}  $shared
+     * @return Collection<int, LeaveRequest>
+     */
+    public function fileMany(
+        Employee $employee,
+        LeaveType $leaveType,
+        array $ranges,
+        array $shared,
+        ?User $filedByUser = null
+    ): Collection {
+        if ($ranges === []) {
+            throw ValidationException::withMessages([
+                'date_ranges' => 'Add at least one date range.',
+            ]);
+        }
+
+        $reason = $shared['reason'] ?? '';
+        $attachmentPath = $shared['attachment_path'] ?? null;
+
+        // 1. Employee / leave-type eligibility
+        if (! $employee->allowsLeaveType($leaveType)) {
+            throw ValidationException::withMessages([
+                'leave_type_id' => "{$leaveType->name} is not enabled for {$employee->name}. HR can enable it on the employee record in the Employee Directory.",
+            ]);
+        }
+
+        if ($leaveType->gender && $employee->gender && strtolower($leaveType->gender) !== strtolower($employee->gender)) {
+            throw ValidationException::withMessages([
+                'leave_type_id' => "This leave type ({$leaveType->name}) is applicable for {$leaveType->gender} employees only.",
+            ]);
+        }
+
+        $normalized = [];
+        foreach (array_values($ranges) as $index => $row) {
+            $start = Carbon::parse($row['start_date'])->startOfDay();
+            $end = Carbon::parse($row['end_date'])->startOfDay();
+            $halfDay = ($row['half_day'] ?? null) ?: null;
+
+            if ($end->lt($start)) {
+                throw ValidationException::withMessages([
+                    "date_ranges.{$index}.end_date" => 'End date cannot be earlier than start date.',
+                ]);
+            }
+
+            $normalized[] = [
+                'index' => $index,
+                'start' => $start,
+                'end' => $end,
+                'start_date' => $start->toDateString(),
+                'end_date' => $end->toDateString(),
+                'half_day' => $halfDay,
+            ];
+        }
+
+        // Chronological order for overlap and consecutive-run checks, keeping each row's form index for error messages.
+        $ordered = $normalized;
+        usort($ordered, fn (array $a, array $b) => $a['start']->getTimestamp() <=> $b['start']->getTimestamp());
+
+        if ($leaveType->min_service_months > 0 && $employee->serviceMonths($ordered[0]['start']) < $leaveType->min_service_months) {
+            throw ValidationException::withMessages([
+                'leave_type_id' => "Requires at least {$leaveType->min_service_months} months of service.",
+            ]);
+        }
+
+        // 2. Prevent overlapping rows within the same submission and measure contiguous calendar runs for notice rules.
+        $runs = [];
+        foreach ($ordered as $i => $row) {
+            if ($i > 0 && $row['start']->lte($ordered[$i - 1]['end'])) {
+                throw ValidationException::withMessages([
+                    "date_ranges.{$row['index']}.start_date" => 'This date range overlaps with another row in this request.',
+                ]);
+            }
+
+            if ($runs === [] || $row['start']->gt($runs[count($runs) - 1]['end']->copy()->addDay())) {
+                $runs[] = ['start' => $row['start'], 'end' => $row['end'], 'indices' => [$row['index']]];
+            } else {
+                $runs[count($runs) - 1]['end'] = $row['end'];
+                $runs[count($runs) - 1]['indices'][] = $row['index'];
+            }
+        }
+
+        $runSpanByIndex = [];
+        foreach ($runs as $run) {
+            $span = (int) $run['start']->diffInDays($run['end']) + 1;
+            foreach ($run['indices'] as $idx) {
+                $runSpanByIndex[$idx] = $span;
+            }
+        }
+
+        // 3. Per-row notice, existing DB overlap, and deductible day calculation
+        $prepared = [];
+        $totalDays = 0.0;
+        foreach ($ordered as $row) {
+            $idx = $row['index'];
+            $notice = $leaveType->noticeDaysFor($runSpanByIndex[$idx]);
+            if ($notice > 0 && Carbon::today()->diffInDays($row['start'], false) < $notice) {
+                $earliest = Carbon::today()->addDays($notice)->format('M j, Y');
+                $long = $notice > $leaveType->noticeDays() ? " (filings of more than {$this->settings->longLeaveDays()} consecutive days)" : '';
+                throw ValidationException::withMessages([
+                    "date_ranges.{$idx}.start_date" => "{$leaveType->name} must be filed at least {$notice} ".str('day')->plural($notice)." before it starts{$long}: the earliest start date today is {$earliest}.",
+                ]);
+            }
+
+            $hasOverlap = LeaveRequest::withoutEntityScope()
+                ->where('employee_id', $employee->id)
+                ->whereIn('status', [LeaveRequest::STATUS_PENDING, LeaveRequest::STATUS_APPROVED])
+                ->where(function ($q) use ($row) {
+                    $q->whereBetween('start_date', [$row['start_date'], $row['end_date']])
+                        ->orWhereBetween('end_date', [$row['start_date'], $row['end_date']])
+                        ->orWhere(function ($sub) use ($row) {
+                            $sub->where('start_date', '<=', $row['start_date'])
+                                ->where('end_date', '>=', $row['end_date']);
+                        });
+                })
+                ->exists();
+
+            if ($hasOverlap) {
+                throw ValidationException::withMessages([
+                    "date_ranges.{$idx}.start_date" => 'You already have an existing pending or approved leave request covering these dates.',
+                ]);
+            }
+
+            try {
+                $daysCount = $this->calculateDays($employee, $leaveType, $row['start_date'], $row['end_date'], $row['half_day']);
+            } catch (ValidationException $e) {
+                $mapped = [];
+                foreach ($e->errors() as $key => $messages) {
+                    $mapped["date_ranges.{$idx}.{$key}"] = $messages;
+                }
+                throw ValidationException::withMessages($mapped);
+            }
+
+            if ($daysCount <= 0) {
+                throw ValidationException::withMessages([
+                    "date_ranges.{$idx}.start_date" => 'The selected date range contains only rest days or holidays (0 deductible days).',
+                ]);
+            }
+
+            $totalDays = round($totalDays + $daysCount, 1);
+            $prepared[] = [...$row, 'days_count' => $daysCount, 'year' => (int) $row['start']->year];
+        }
+
+        // 4. Combined per-filing cap & attachment requirement
+        if ($leaveType->max_days_per_filing && $totalDays > $leaveType->max_days_per_filing) {
+            throw ValidationException::withMessages([
+                'days_count' => "Cannot file more than {$leaveType->max_days_per_filing} days at once for {$leaveType->name}.",
+            ]);
+        }
+
+        if ($leaveType->attachment_required_after_days !== null && $totalDays > $leaveType->attachment_required_after_days && empty($attachmentPath)) {
+            throw ValidationException::withMessages([
+                'attachment' => "A supporting document (medical certificate / proof) is required for {$leaveType->name} exceeding {$leaveType->attachment_required_after_days} day(s).",
+            ]);
+        }
+
+        return DB::transaction(function () use ($employee, $leaveType, $prepared, $reason, $attachmentPath, $filedByUser) {
+            if ($leaveType->balance_tracked) {
+                $daysByYear = [];
+                foreach ($prepared as $row) {
+                    $daysByYear[$row['year']] = round(($daysByYear[$row['year']] ?? 0.0) + $row['days_count'], 1);
+                }
+
+                foreach ($daysByYear as $year => $requestedDays) {
+                    $balance = $this->getOrCreateBalance($employee, $leaveType, (int) $year);
+                    if ($balance->available < $requestedDays) {
+                        throw ValidationException::withMessages([
+                            'leave_type_id' => "Insufficient leave credits. Available: {$balance->available} day(s), Requested: {$requestedDays} day(s).",
+                        ]);
+                    }
+                }
+            }
+
+            $created = collect();
+            foreach ($prepared as $row) {
+                $balance = $leaveType->balance_tracked
+                    ? $this->getOrCreateBalance($employee, $leaveType, $row['year'])
+                    : null;
+
+                if ($balance) {
+                    $balance->increment('reserved', $row['days_count']);
+                }
+
+                $leaveRequest = LeaveRequest::create([
+                    'entity_id' => $employee->entity_id,
+                    'employee_id' => $employee->id,
+                    'leave_type_id' => $leaveType->id,
+                    'leave_type' => $leaveType->legacyKey(),
+                    'start_date' => $row['start_date'],
+                    'end_date' => $row['end_date'],
+                    'half_day' => $row['half_day'],
+                    'days_count' => $row['days_count'],
+                    'reason' => $reason,
+                    'attachment_path' => $attachmentPath,
+                    'status' => LeaveRequest::STATUS_PENDING,
+                    'filed_by' => $filedByUser?->id,
+                ]);
+
+                if ($balance) {
+                    $balance->refresh();
+                    LeaveLedgerEntry::create([
+                        'entity_id' => $employee->entity_id,
+                        'employee_id' => $employee->id,
+                        'leave_type_id' => $leaveType->id,
+                        'leave_request_id' => $leaveRequest->id,
+                        'year' => $row['year'],
+                        'action' => 'reserve',
+                        'days' => $row['days_count'],
+                        'available_after' => $balance->available,
+                        'remarks' => "Reserved for Leave Request #{$leaveRequest->id}",
+                        'user_id' => $filedByUser?->id,
+                    ]);
+                }
+
+                $created->push($leaveRequest);
+            }
+
+            return $created;
         });
     }
 

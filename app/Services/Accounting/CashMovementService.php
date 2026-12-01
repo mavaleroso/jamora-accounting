@@ -12,25 +12,27 @@ use App\Support\ChartOfAccounts;
 use App\Support\EntityContext;
 use App\Support\SystemSettings;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
  * Single place that decides which cash/bank GL account a receipt or disbursement hits, and that writes the
- * matching bank-register line. Every screen that moves money (collections, deposits, bill payments, direct
- * cash/bank records, fund transfers, the optical sync) goes through here so the ledger, the bank register and
+ * matching bank-register line. Every screen that moves money (collections, deposits, daily closings, bill payments,
+ * direct cash/bank records, fund transfers, the optical sync) goes through here so the ledger, the bank register and
  * reconciliation always agree.
- *
- * A bank account may be shared between companies (see BankAccount). Each company posts to its own Cash in Bank
- * sub-account for the account, and the register line is tagged with the company whose books it is in, so a shared
- * account's disbursements stay in the right company's expenses.
  */
 class CashMovementService
 {
-    public const METHODS = ['cash', 'gcash', 'card', 'check', 'bank_transfer'];
+    public const METHODS = ['cash', 'cheque', 'pdc', 'card', 'gcash', 'bank_transfer'];
 
-    /** Cash-side holding accounts a fund transfer can move money out of (besides a bank account). */
+    /** Legacy alias kept so existing check records continue to work alongside cheque. */
+    public const LEGACY_METHODS = ['cash', 'cheque', 'check', 'pdc', 'card', 'gcash', 'e_wallet', 'bank_transfer'];
+
+    /** Cash-side holding accounts a fund transfer or daily closing can move money out of (besides a bank account). */
     public const CLEARING_SOURCES = [
         'cash_on_hand' => '1000',
+        'cheques_on_hand' => '1015',
+        'pdc_on_hand' => '1016',
         'card_clearing' => '1020',
         'ewallet_clearing' => '1030',
     ];
@@ -38,12 +40,15 @@ class CashMovementService
     /** Bank and merchant fees deducted from card / e-wallet settlements. */
     public const BANK_FEES_ACCOUNT = '6600';
 
+    /** Creditable withholding tax deducted by card acquirers or payers (BIR 2307). */
+    public const CWT_ACCOUNT = '1310';
+
     public function __construct(protected JournalPostingService $journalPostingService) {}
 
     /**
-     * A bank account the current company holds or shares, validated as active.
+     * A bank account the current company holds (or any active company bank account when $allowCrossEntity is true).
      */
-    public function bankAccountFor(?int $bankAccountId): ?BankAccount
+    public function bankAccountFor(?int $bankAccountId, bool $allowCrossEntity = false): ?BankAccount
     {
         if (! $bankAccountId) {
             return null;
@@ -52,9 +57,9 @@ class CashMovementService
         $bank = BankAccount::query()->withoutGlobalScope('entity')->findOrFail($bankAccountId);
         $entityId = app(EntityContext::class)->id();
 
-        if ($entityId && ! $bank->allowsEntity((int) $entityId)) {
+        if (! $allowCrossEntity && $entityId && ! $bank->allowsEntity((int) $entityId)) {
             throw ValidationException::withMessages([
-                'bank_account_id' => 'This bank account is not shared with this company.',
+                'bank_account_id' => 'This bank account belongs to another company.',
             ]);
         }
 
@@ -66,19 +71,26 @@ class CashMovementService
     }
 
     /**
-     * Cash-side GL account: the current company's own ledger account for the bank when money goes through a bank,
-     * otherwise the clearing account for the payment method.
+     * Cash-side GL account:
+     * - For bank_transfer (or when a bank is explicitly given for a direct bank transaction), the bank's GL account;
+     * - For cash, cheque, pdc, card, gcash: the respective holding / clearing account (PDF Section 5).
      */
     public function cashAccountFor(string $method, ?BankAccount $bank = null): Account
     {
-        if ($bank) {
+        if ($bank && in_array($method, ['bank_transfer', 'bank'], true)) {
+            return ChartOfAccounts::ensureBankLedger($bank, app(EntityContext::class)->id() ?? (int) $bank->entity_id);
+        }
+
+        if ($bank && $method === 'check') {
             return ChartOfAccounts::ensureBankLedger($bank, app(EntityContext::class)->id() ?? (int) $bank->entity_id);
         }
 
         $code = match ($method) {
+            'cheque', 'check' => '1015',
+            'pdc' => '1016',
             'card' => '1020',
             'gcash', 'e_wallet' => '1030',
-            'check', 'bank_transfer' => '1010',
+            'bank_transfer' => '1010',
             default => '1000',
         };
 
@@ -86,16 +98,19 @@ class CashMovementService
             ?? Account::query()->where('code', '1000')->firstOrFail();
     }
 
-    /** Methods that settle through a bank and therefore need a bank account. */
+    /**
+     * Methods that go straight into a bank account on receipt (PDF Section 5: Bank transfer, plus legacy 'check').
+     * Cheques ('cheque') and PDCs ('pdc') go to Cheques on hand / Post-dated cheques on hand first and move to the
+     * bank via Daily Closing.
+     */
     public function requiresBank(string $method): bool
     {
-        return in_array($method, ['check', 'bank_transfer'], true);
+        return in_array($method, ['bank_transfer', 'check'], true);
     }
 
     /**
      * Create the journal entry for a source document. It waits for approval (System Settings), else it is posted
-     * right away, unless source documents are set to stay drafts. A null user means the system recorded it, e.g. the
-     * optical sync.
+     * right away, unless source documents are set to stay drafts. A null user means the system recorded it.
      *
      * @param  array<string, mixed>  $header
      * @param  list<array<string, mixed>>  $lines
@@ -136,40 +151,49 @@ class CashMovementService
     }
 
     /**
-     * Move money between the entity's own cash accounts: deposit cash on hand to the bank, record a card or
-     * e-wallet settlement (net of the merchant fee), move funds between two bank accounts, or withdraw cash.
+     * Move money between the entity's own cash/holding accounts: deposit cash or cheques on hand to the bank,
+     * record a card or GCash settlement (net of merchant fee and tax withheld), move PDCs to cheques on hand,
+     * move funds between two bank accounts, or withdraw cash.
      *
-     *   Dr destination (amount − fee)   Dr Bank and Merchant Fees (fee)   Cr source (amount)
+     *   Dr destination (amount − fee − tax_withheld)
+     *   Dr Bank and Merchant Fees (fee)
+     *   Dr Creditable Withholding Tax (tax_withheld)
+     *   Cr source (amount)
      *
-     * `from` and `to` are "bank:{id}" or a clearing source key (cash_on_hand, card_clearing, ewallet_clearing).
-     *
-     * @param  array{txn_date: string, amount: float|string, fee?: float|string|null, from: string, to: string, reference?: string|null, description?: string|null}  $data
+     * @param  array{txn_date: string, amount: float|string, fee?: float|string|null, tax_withheld?: float|string|null, from: string, to: string, reference?: string|null, description?: string|null, cost_center_id?: int|null}  $data
      */
     public function transfer(array $data, ?int $userId = null): JournalEntry
     {
         $amount = round((float) $data['amount'], 2);
         $fee = round((float) ($data['fee'] ?? 0), 2);
+        $taxWithheld = round((float) ($data['tax_withheld'] ?? 0), 2);
 
         if ($data['from'] === $data['to']) {
             throw ValidationException::withMessages(['to' => 'Choose a different account to transfer to.']);
         }
-        if ($fee < 0 || $fee >= $amount) {
-            throw ValidationException::withMessages(['fee' => 'The fee must be less than the amount transferred.']);
+        if ($fee < 0 || $taxWithheld < 0 || ($fee + $taxWithheld) >= $amount) {
+            throw ValidationException::withMessages(['fee' => 'The fee and tax withheld must be less than the amount transferred.']);
         }
 
         [$fromAccount, $fromBank] = $this->transferEnd($data['from'], 'from');
         [$toAccount, $toBank] = $this->transferEnd($data['to'], 'to');
-        $received = round($amount - $fee, 2);
+        $received = round($amount - $fee - $taxWithheld, 2);
         $memo = trim(($data['description'] ?? '') ?: "Transfer {$fromAccount->name} → {$toAccount->name}");
+        $costCenterId = $data['cost_center_id'] ?? null;
 
-        return DB::transaction(function () use ($data, $amount, $fee, $received, $fromAccount, $fromBank, $toAccount, $toBank, $memo, $userId) {
-            $lines = [['account_id' => $toAccount->id, 'debit' => $received, 'credit' => 0, 'memo' => $memo]];
+        return DB::transaction(function () use ($data, $amount, $fee, $taxWithheld, $received, $fromAccount, $fromBank, $toAccount, $toBank, $memo, $costCenterId, $userId) {
+            $lines = [['account_id' => $toAccount->id, 'debit' => $received, 'credit' => 0, 'memo' => $memo, 'cost_center_id' => $costCenterId]];
             if ($fee > 0) {
                 $feeAccount = Account::query()->where('code', self::BANK_FEES_ACCOUNT)->first()
                     ?? throw ValidationException::withMessages(['fee' => 'Account '.self::BANK_FEES_ACCOUNT.' Bank and Merchant Fees is missing from this entity.']);
-                $lines[] = ['account_id' => $feeAccount->id, 'debit' => $fee, 'credit' => 0, 'memo' => 'Bank / merchant fee'];
+                $lines[] = ['account_id' => $feeAccount->id, 'debit' => $fee, 'credit' => 0, 'memo' => 'Bank / merchant fee', 'cost_center_id' => $costCenterId];
             }
-            $lines[] = ['account_id' => $fromAccount->id, 'debit' => 0, 'credit' => $amount, 'memo' => $memo];
+            if ($taxWithheld > 0) {
+                $cwtAccount = Account::query()->where('code', self::CWT_ACCOUNT)->first()
+                    ?? throw ValidationException::withMessages(['tax_withheld' => 'Account '.self::CWT_ACCOUNT.' Creditable Withholding Tax is missing from this entity.']);
+                $lines[] = ['account_id' => $cwtAccount->id, 'debit' => $taxWithheld, 'credit' => 0, 'memo' => 'Tax withheld on settlement', 'cost_center_id' => $costCenterId];
+            }
+            $lines[] = ['account_id' => $fromAccount->id, 'debit' => 0, 'credit' => $amount, 'memo' => $memo, 'cost_center_id' => $costCenterId];
 
             $entry = $this->journal([
                 'journal_id' => Journal::query()->where('code', 'GJ')->firstOrFail()->id,
@@ -220,7 +244,7 @@ class CashMovementService
 
     /**
      * Cash/bank GL account ids. Manual (non-cash) journals may not touch these; cash moves through the
-     * dedicated receipt/payment/transfer screens instead.
+     * dedicated receipt/payment/daily-closing/transfer screens instead.
      *
      * @return list<int>
      */
@@ -229,13 +253,19 @@ class CashMovementService
         $codes = array_values(array_filter([
             config('accounting.default_accounts.cash_on_hand', '1000'),
             config('accounting.default_accounts.cash_in_bank', '1010'),
+            config('accounting.default_accounts.cheques_on_hand', '1015'),
+            config('accounting.default_accounts.pdc_on_hand', '1016'),
             config('accounting.default_accounts.card_clearing', '1020'),
             config('accounting.default_accounts.ewallet_clearing', '1030'),
         ]));
 
-        // Every company's own ledger for each bank account it holds or shares.
+        $bankGlIds = BankAccount::query()->withoutGlobalScope('entity')->whereNotNull('gl_account_id')->pluck('gl_account_id');
+        if (Schema::hasTable('bank_account_entity')) {
+            $bankGlIds = $bankGlIds->merge(DB::table('bank_account_entity')->whereNotNull('gl_account_id')->pluck('gl_account_id'));
+        }
+
         return Account::query()->whereIn('code', $codes)->pluck('id')
-            ->merge(DB::table('bank_account_entity')->whereNotNull('gl_account_id')->pluck('gl_account_id'))
+            ->merge($bankGlIds)
             ->unique()->map(fn ($id) => (int) $id)->values()->all();
     }
 }

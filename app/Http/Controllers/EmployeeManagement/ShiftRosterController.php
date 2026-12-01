@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceRequest;
 use App\Models\DtrEntry;
 use App\Models\Employee;
+use App\Models\Entity;
 use App\Models\Holiday;
 use App\Models\LeaveRequest;
 use App\Models\ShiftRoster;
@@ -46,6 +47,11 @@ class ShiftRosterController extends Controller
             return $this->mySchedule($request, $entityId, $startOfWeek, $endOfWeek);
         }
 
+        $companies = $request->user()
+            ? $request->user()->directoryEntities()->orderBy('name')->get(['entities.id', 'entities.code', 'entities.name'])
+            : collect();
+        $companyIds = $companies->pluck('id')->all() ?: array_filter([(int) $entityId]);
+
         // 7 days of the week with holiday metadata
         $days = [];
         for ($i = 0; $i < 7; $i++) {
@@ -64,31 +70,48 @@ class ShiftRosterController extends Controller
         }
 
         $employees = Employee::query()
-            ->where('entity_id', $entityId)
+            ->withoutEntityScope()
+            ->whereIn('entity_id', $companyIds)
             ->where('is_active', true)
-            ->with(['defaultShiftTemplate'])
+            ->with([
+                'entity:id,code,name',
+                'defaultShiftTemplate' => fn ($q) => $q->withoutGlobalScope('entity'),
+            ])
             ->orderBy('lastname')
-            ->get(['id', 'employee_code', 'firstname', 'lastname', 'position', 'default_shift_template_id', 'rest_days']);
+            ->orderBy('firstname')
+            ->get(['id', 'entity_id', 'employee_code', 'firstname', 'lastname', 'position', 'default_shift_template_id', 'rest_days']);
 
-        // The company's shift library, offered when rostering a day; the default first.
-        $shiftTemplates = ShiftTemplate::query()
-            ->where('entity_id', $entityId)
+        // Active shift libraries per company (and the current company's for quick reference).
+        $allTemplates = ShiftTemplate::query()
+            ->withoutGlobalScope('entity')
+            ->whereIn('entity_id', $companyIds)
             ->where('is_active', true)
             ->orderByDesc('is_default')
             ->orderBy('start_time')
             ->orderBy('name')
-            ->get(['id', 'code', 'name', 'start_time', 'end_time', 'break_minutes', 'grace_minutes', 'color', 'is_default']);
-        $defaultShift = ShiftTemplate::defaultShift($entityId);
+            ->get(['id', 'entity_id', 'code', 'name', 'start_time', 'end_time', 'break_minutes', 'grace_minutes', 'color', 'is_default']);
+
+        $shiftTemplatesByCompany = collect($companyIds)
+            ->mapWithKeys(fn (int $cid) => [$cid => $allTemplates->where('entity_id', $cid)->values()])
+            ->all();
+        $defaultShiftsByCompany = collect($companyIds)
+            ->mapWithKeys(fn (int $cid) => [$cid => ShiftTemplate::defaultShift($cid)])
+            ->all();
+
+        $shiftTemplates = $shiftTemplatesByCompany[$entityId] ?? collect();
+        $defaultShift = $defaultShiftsByCompany[$entityId] ?? ShiftTemplate::defaultShift($entityId);
 
         $rosters = ShiftRoster::query()
-            ->where('entity_id', $entityId)
+            ->withoutEntityScope()
+            ->whereIn('entity_id', $companyIds)
             ->whereBetween('roster_date', [$startOfWeek->toDateString(), $endOfWeek->toDateString()])
-            ->with('template')
+            ->with(['template' => fn ($q) => $q->withoutGlobalScope('entity')])
             ->get();
 
         // Active approved leaves in this period to warn managers of conflicts
         $leaves = LeaveRequest::query()
-            ->where('entity_id', $entityId)
+            ->withoutEntityScope()
+            ->whereIn('entity_id', $companyIds)
             ->where('status', LeaveRequest::STATUS_APPROVED)
             ->where(function ($q) use ($startOfWeek, $endOfWeek) {
                 $q->whereBetween('start_date', [$startOfWeek->toDateString(), $endOfWeek->toDateString()])
@@ -109,6 +132,7 @@ class ShiftRosterController extends Controller
         foreach ($employees as $employee) {
             $empShifts = [];
             $restDays = $employee->restDayNumbers();
+            $companyDefault = $defaultShiftsByCompany[$employee->entity_id] ?? $defaultShift;
 
             foreach ($days as $day) {
                 $dateStr = $day['date'];
@@ -151,7 +175,7 @@ class ShiftRosterController extends Controller
                     ];
                 } else {
                     $defaultTpl = $employee->defaultShiftTemplate;
-                    $default = $defaultShift;
+                    $default = $companyDefault;
                     $empShifts[$dateStr] = [
                         'id' => null,
                         'shift_template_id' => $defaultTpl?->id ?? $default['id'],
@@ -174,6 +198,8 @@ class ShiftRosterController extends Controller
             $rosterMatrix[] = [
                 'employee' => [
                     'id' => $employee->id,
+                    'entity_id' => $employee->entity_id,
+                    'entity' => $employee->entity ? $employee->entity->only(['id', 'code', 'name']) : null,
                     'code' => $employee->employee_code,
                     'name' => $employee->name,
                     'position' => $employee->position,
@@ -187,10 +213,14 @@ class ShiftRosterController extends Controller
             'weekStart' => $startOfWeek->toDateString(),
             'weekEnd' => $endOfWeek->toDateString(),
             'employees' => $employees,
+            'companies' => $companies->map(fn (Entity $c) => $c->only(['id', 'code', 'name']))->values()->all(),
             'shiftTemplates' => $shiftTemplates,
+            'shiftTemplatesByCompany' => $shiftTemplatesByCompany,
             // The shift everyone works unless rostered otherwise: the company default in the shift library.
             'defaultShift' => $defaultShift,
-            'canManageShifts' => $request->user()?->hasAnyPermission(['libraries.shifts.manage', 'roster.manage']) ?? false,
+            'defaultShiftsByCompany' => $defaultShiftsByCompany,
+            'canManageShifts' => $this->employeeResolver->may($request->user(), 'libraries.shifts.manage', 'roster.manage'),
+            'canManageRoster' => $this->employeeResolver->may($request->user(), 'roster.manage'),
             'rosterMatrix' => $rosterMatrix,
             'summary' => [
                 'totalShifts' => $totalShifts,
@@ -318,15 +348,20 @@ class ShiftRosterController extends Controller
 
     public function store(Request $request, EntityContext $entityContext): RedirectResponse
     {
-        $entityId = $entityContext->id();
+        $companyIds = $this->allowedCompanyIds($request, $entityContext);
 
         if ($request->has('date') && ! $request->has('roster_date')) {
             $request->merge(['roster_date' => $request->input('date')]);
         }
 
+        $targetEmployee = $request->filled('employee_id')
+            ? Employee::query()->withoutEntityScope()->whereIn('entity_id', $companyIds)->find($request->integer('employee_id'))
+            : null;
+        $targetEntityId = $targetEmployee?->entity_id ?? $entityContext->id();
+
         $template = ! empty($request->input('shift_template_id'))
-            ? ShiftTemplate::where(function ($q) use ($entityId) {
-                $q->where('entity_id', $entityId)->orWhereNull('entity_id');
+            ? ShiftTemplate::query()->withoutGlobalScope('entity')->where(function ($q) use ($targetEntityId) {
+                $q->where('entity_id', $targetEntityId)->orWhereNull('entity_id');
             })->find($request->input('shift_template_id'))
             : null;
 
@@ -335,7 +370,7 @@ class ShiftRosterController extends Controller
         }
 
         $validated = $request->validate([
-            'employee_id' => ['required', Rule::exists('employees', 'id')->where('entity_id', $entityId)],
+            'employee_id' => ['required', Rule::exists('employees', 'id')->whereIn('entity_id', $companyIds)],
             'roster_date' => ['required', 'date'],
             'shift_template_id' => ['nullable', 'exists:shift_templates,id'],
             'shift_name' => ['required', 'string', 'max:100'],
@@ -353,19 +388,19 @@ class ShiftRosterController extends Controller
         $isRestDay = (bool) ($validated['is_rest_day'] ?? false);
         $status = $validated['status'] ?? ShiftRoster::STATUS_PUBLISHED;
 
-        $default = ShiftTemplate::defaultShift($entityId);
+        $default = ShiftTemplate::defaultShift($targetEntityId);
         $startTime = $isRestDay ? null : ($validated['shift_start'] ?? $template?->start_time ?? $default['start']);
         $endTime = $isRestDay ? null : ($validated['shift_end'] ?? $template?->end_time ?? $default['end']);
         $breakMin = $isRestDay ? 0 : ($validated['break_minutes'] ?? $template?->break_minutes ?? $default['break_minutes']);
         $graceMin = $isRestDay ? 0 : ($validated['grace_minutes'] ?? $template?->grace_minutes ?? $default['grace_minutes']);
 
-        ShiftRoster::updateOrCreate(
+        ShiftRoster::withoutEntityScope()->updateOrCreate(
             [
                 'employee_id' => $validated['employee_id'],
                 'roster_date' => $validated['roster_date'],
             ],
             [
-                'entity_id' => $entityId,
+                'entity_id' => $targetEntityId,
                 'shift_template_id' => $template?->id,
                 'shift_name' => $isRestDay ? 'Rest Day' : $validated['shift_name'],
                 'shift_start' => $startTime ? Carbon::parse($startTime)->format('H:i:s') : null,
@@ -379,38 +414,45 @@ class ShiftRosterController extends Controller
                 'notes' => $validated['notes'] ?? null,
             ]
         );
-        $this->recomputeDays((int) $validated['employee_id'], $validated['roster_date'], $validated['roster_date']);
+        $this->recomputeDays((int) $validated['employee_id'], $validated['roster_date'], $validated['roster_date'], [$targetEntityId]);
 
         return redirect()->back()->with('status', 'Shift updated successfully.');
     }
 
     public function publish(Request $request, EntityContext $entityContext): RedirectResponse
     {
-        $entityId = $entityContext->id();
+        $companyIds = $this->allowedCompanyIds($request, $entityContext);
+        $requestedCompany = $request->integer('company_id') ?: null;
+        $targetIds = $requestedCompany && in_array($requestedCompany, $companyIds, true) ? [$requestedCompany] : $companyIds;
+
         $weekStart = $request->get('week_start', Carbon::now()->startOfWeek()->toDateString());
         $endOfWeek = Carbon::parse($weekStart)->endOfWeek()->toDateString();
 
-        ShiftRoster::where('entity_id', $entityId)
+        ShiftRoster::query()
+            ->withoutEntityScope()
+            ->whereIn('entity_id', $targetIds)
             ->whereBetween('roster_date', [$weekStart, $endOfWeek])
             ->update([
                 'status' => ShiftRoster::STATUS_PUBLISHED,
                 'published_at' => now(),
                 'published_by' => $request->user()?->id,
             ]);
-        $this->recomputeDays(null, $weekStart, $endOfWeek);
+        $this->recomputeDays(null, $weekStart, $endOfWeek, $targetIds);
 
         return redirect()->back()->with('status', 'Roster for this week has been published.');
     }
 
-    public function destroy(ShiftRoster $roster, EntityContext $entityContext): RedirectResponse
+    public function destroy(Request $request, ShiftRoster $roster, EntityContext $entityContext): RedirectResponse
     {
-        if ($roster->entity_id !== $entityContext->id()) {
+        $companyIds = $this->allowedCompanyIds($request, $entityContext);
+        if (! in_array($roster->entity_id, $companyIds, true)) {
             abort(403);
         }
 
         $this->assertDayOpen($roster->employee_id, $roster->roster_date->toDateString());
+        $rosterEntityId = $roster->entity_id;
         $roster->delete();
-        $this->recomputeDays($roster->employee_id, $roster->roster_date->toDateString(), $roster->roster_date->toDateString());
+        $this->recomputeDays($roster->employee_id, $roster->roster_date->toDateString(), $roster->roster_date->toDateString(), [$rosterEntityId]);
 
         return redirect()->back()->with('status', 'Shift assignment removed.');
     }
@@ -420,11 +462,16 @@ class ShiftRosterController extends Controller
      */
     public function copyPreviousWeek(Request $request, EntityContext $entityContext): RedirectResponse
     {
-        $entityId = $entityContext->id();
+        $companyIds = $this->allowedCompanyIds($request, $entityContext);
+        $requestedCompany = $request->integer('company_id') ?: null;
+        $targetIds = $requestedCompany && in_array($requestedCompany, $companyIds, true) ? [$requestedCompany] : $companyIds;
+
         $targetWeekStart = Carbon::parse($request->input('week_start', now()->startOfWeek()->toDateString()))->startOfWeek();
         $sourceWeekStart = (clone $targetWeekStart)->subWeek();
 
-        $sourceRosters = ShiftRoster::where('entity_id', $entityId)
+        $sourceRosters = ShiftRoster::query()
+            ->withoutEntityScope()
+            ->whereIn('entity_id', $targetIds)
             ->whereBetween('roster_date', [$sourceWeekStart->toDateString(), (clone $sourceWeekStart)->endOfWeek()->toDateString()])
             ->get();
 
@@ -437,13 +484,13 @@ class ShiftRosterController extends Controller
             $dayOffset = (int) $sourceWeekStart->diffInDays(Carbon::parse($src->roster_date));
             $targetDate = (clone $targetWeekStart)->addDays($dayOffset)->toDateString();
 
-            ShiftRoster::updateOrCreate(
+            ShiftRoster::withoutEntityScope()->updateOrCreate(
                 [
                     'employee_id' => $src->employee_id,
                     'roster_date' => $targetDate,
                 ],
                 [
-                    'entity_id' => $entityId,
+                    'entity_id' => $src->entity_id,
                     'shift_template_id' => $src->shift_template_id,
                     'shift_name' => $src->shift_name,
                     'shift_start' => $src->shift_start,
@@ -461,11 +508,22 @@ class ShiftRosterController extends Controller
     }
 
     /**
+     * @return list<int>
+     */
+    private function allowedCompanyIds(Request $request, EntityContext $entityContext): array
+    {
+        $ids = $request->user()?->directoryEntities()->pluck('entities.id')->map(fn ($id) => (int) $id)->all() ?? [];
+
+        return $ids !== [] ? $ids : array_values(array_filter([(int) $entityContext->id()]));
+    }
+
+    /**
      * A day already paid by an approved payroll keeps the schedule it was paid on.
      */
     private function assertDayOpen(int $employeeId, string $date): void
     {
         $locked = DtrEntry::query()
+            ->withoutEntityScope()
             ->where('employee_id', $employeeId)
             ->whereDate('work_date', $date)
             ->where('status', DtrEntry::STATUS_LOCKED)
@@ -478,14 +536,19 @@ class ShiftRosterController extends Controller
 
     /**
      * Re-run lateness, undertime and overtime for time records already on these days, against the new schedule.
+     *
+     * @param  list<int>  $entityIds
      */
-    private function recomputeDays(?int $employeeId, string $from, string $to): void
+    private function recomputeDays(?int $employeeId, string $from, string $to, array $entityIds = []): void
     {
         DtrEntry::query()
+            ->withoutEntityScope()
+            ->when($entityIds !== [], fn ($q) => $q->whereIn('entity_id', $entityIds))
             ->whereBetween('work_date', [$from, $to])
             ->when($employeeId, fn ($q) => $q->where('employee_id', $employeeId))
             ->where('status', '!=', DtrEntry::STATUS_LOCKED)
+            ->with(['employee' => fn ($q) => $q->withoutGlobalScope('entity')])
             ->get()
-            ->each(fn (DtrEntry $dtr) => $this->attendanceCalculator->compute($dtr)->save());
+            ->each(fn (DtrEntry $dtr) => $this->attendanceCalculator->compute($dtr, $dtr->employee)->save());
     }
 }

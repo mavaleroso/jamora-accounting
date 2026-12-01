@@ -13,7 +13,6 @@ use App\Services\Accounting\LedgerService;
 use App\Support\EntityContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -45,8 +44,8 @@ class CashBankTransactionsController extends Controller
             'account_id' => $request->integer('account_id') ?: null,
             'direction' => $request->get('direction'),
             'status' => $request->get('status'),
-            'date_from' => $request->get('date_from') ?: Carbon::now('Asia/Manila')->startOfMonth()->toDateString(),
-            'date_to' => $request->get('date_to') ?: Carbon::now('Asia/Manila')->toDateString(),
+            'date_from' => $request->get('date_from') ?: null,
+            'date_to' => $request->get('date_to') ?: null,
         ];
 
         $accountIds = $filters['account_id'] ? [$filters['account_id']] : $cashAccounts->pluck('id')->all();
@@ -57,8 +56,8 @@ class CashBankTransactionsController extends Controller
             ->whereNull('journal_entries.deleted_at')
             // A voided entry stays listed beside the posted entry that reverses it, so the cash book still nets out.
             ->whereIn('journal_entry_lines.account_id', $accountIds)
-            ->whereDate('journal_entries.entry_date', '>=', $filters['date_from'])
-            ->whereDate('journal_entries.entry_date', '<=', $filters['date_to']);
+            ->when($filters['date_from'], fn ($q, $d) => $q->whereDate('journal_entries.entry_date', '>=', $d))
+            ->when($filters['date_to'], fn ($q, $d) => $q->whereDate('journal_entries.entry_date', '<=', $d));
 
         $filtered = (clone $base)
             ->when($filters['direction'] === 'in', fn ($q) => $q->where('journal_entry_lines.debit', '>', 0))
@@ -231,6 +230,7 @@ class CashBankTransactionsController extends Controller
             'txn_date' => ['required', 'date'],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'fee' => ['nullable', 'numeric', 'min:0'],
+            'tax_withheld' => ['nullable', 'numeric', 'min:0'],
             'from' => $endpoint,
             'to' => $endpoint,
             'reference' => ['nullable', 'string', 'max:100'],

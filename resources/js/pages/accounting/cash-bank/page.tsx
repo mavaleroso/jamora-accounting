@@ -85,6 +85,15 @@ export default function CashBankPage({
     const [kind, setKind] = useState<'receipt' | 'payment' | null>(null);
     const [transferring, setTransferring] = useState(false);
 
+    const periodLabel =
+        filters.date_from && filters.date_to
+            ? `${formatDate(String(filters.date_from))} – ${formatDate(String(filters.date_to))}`
+            : filters.date_from
+              ? `From ${formatDate(String(filters.date_from))}`
+              : filters.date_to
+                ? `Until ${formatDate(String(filters.date_to))}`
+                : 'All dates';
+
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title="Cash & Bank Records" />
@@ -118,7 +127,7 @@ export default function CashBankPage({
                         value={formatPhpCurrency(summary.inflows)}
                         icon={ArrowDownLeftIcon}
                         tone="success"
-                        description={`${formatDate(String(filters.date_from))} – ${formatDate(String(filters.date_to))}`}
+                        description={periodLabel}
                     />
                     <StatCard title="Disbursements" value={formatPhpCurrency(summary.outflows)} icon={ArrowUpRightIcon} tone="warning" />
                     <StatCard

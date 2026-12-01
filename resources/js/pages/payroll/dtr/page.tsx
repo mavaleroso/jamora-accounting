@@ -1,4 +1,4 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { UploadIcon } from 'lucide-react';
 import * as React from 'react';
 import Heading from '@/components/heading';
@@ -24,7 +24,8 @@ import {
     TableRow,
 } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
-import type { BreadcrumbItem } from '@/types';
+import { hasPermission } from '@/lib/permissions';
+import type { BreadcrumbItem, SharedData } from '@/types';
 import { TableShell } from '@/components/ui/table-shell';
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'DTR', href: '/payroll/dtr' }];
@@ -52,6 +53,8 @@ type Props = {
 };
 
 export default function DtrPage({ entries, totalEntries, currentPage, payrollPeriodId, periods, employees }: Props) {
+    const { auth } = usePage<SharedData>().props;
+    const canManageDtr = hasPermission(auth, 'attendance.manage');
     const [createOpen, setCreateOpen] = React.useState(false);
     const [importOpen, setImportOpen] = React.useState(false);
     const [employeeId, setEmployeeId] = React.useState('');
@@ -64,10 +67,12 @@ export default function DtrPage({ entries, totalEntries, currentPage, payrollPer
             <div className="flex h-full flex-1 flex-col gap-4 rounded-xl p-4">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <Heading title="Daily time records" description="Attendance and overtime entries" />
-                    <div className="flex gap-2">
-                        <Button variant="outline" onClick={() => setImportOpen(true)}><UploadIcon className="size-4" />Import CSV</Button>
-                        <Button onClick={() => setCreateOpen(true)}>Add entry</Button>
-                    </div>
+                    {canManageDtr && (
+                        <div className="flex gap-2">
+                            <Button variant="outline" onClick={() => setImportOpen(true)}><UploadIcon className="size-4" />Import CSV</Button>
+                            <Button onClick={() => setCreateOpen(true)}>Add entry</Button>
+                        </div>
+                    )}
                 </div>
                 <TableShell>
                     <Table>
@@ -97,7 +102,9 @@ export default function DtrPage({ entries, totalEntries, currentPage, payrollPer
                 </TableShell>
                 <p className="text-muted-foreground text-sm">{entries.length} of {totalEntries} (page {currentPage})</p>
             </div>
-            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+            {canManageDtr && (
+                <>
+                    <Dialog open={createOpen} onOpenChange={setCreateOpen}>
                 <DialogContent>
                     <DialogHeader><DialogTitle>Add DTR entry</DialogTitle></DialogHeader>
                     <form className="grid gap-4" onSubmit={async (e) => {
@@ -163,6 +170,8 @@ export default function DtrPage({ entries, totalEntries, currentPage, payrollPer
                     </form>
                 </DialogContent>
             </Dialog>
+                </>
+            )}
         </AppLayout>
     );
 }

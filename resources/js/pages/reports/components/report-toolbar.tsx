@@ -12,10 +12,19 @@ import {
 } from '@/components/ui/select';
 import { formatPeriodLabel, type ReportPeriodOption } from './report-utils';
 
+export type ReportBranchOption = {
+    id: number;
+    code: string;
+    name: string;
+};
+
 type ReportToolbarProps = {
     periods: ReportPeriodOption[];
     periodId: string;
     onPeriodChange: (value: string) => void;
+    costCenters?: ReportBranchOption[];
+    branchId?: string;
+    onBranchChange?: (value: string) => void;
     onGenerate: () => void;
     loading?: boolean;
     canExport?: boolean;
@@ -28,6 +37,9 @@ export function ReportToolbar({
     periods,
     periodId,
     onPeriodChange,
+    costCenters,
+    branchId = 'all',
+    onBranchChange,
     onGenerate,
     loading = false,
     canExport = false,
@@ -42,7 +54,7 @@ export function ReportToolbar({
                 <CardDescription>{description}</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4 p-4 md:grid-cols-4">
-                <div className="space-y-2 md:col-span-2">
+                <div className="min-w-0 space-y-2 md:col-span-2">
                     <Label>Accounting Period *</Label>
                     <Select value={periodId} onValueChange={onPeriodChange}>
                         <SelectTrigger>
@@ -57,6 +69,24 @@ export function ReportToolbar({
                         </SelectContent>
                     </Select>
                 </div>
+                {costCenters && costCenters.length > 0 && onBranchChange && (
+                    <div className="min-w-0 space-y-2 md:col-span-2">
+                        <Label>Branch</Label>
+                        <Select value={branchId} onValueChange={onBranchChange}>
+                            <SelectTrigger>
+                                <SelectValue placeholder="All branches" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All branches</SelectItem>
+                                {costCenters.map((branch) => (
+                                    <SelectItem key={branch.id} value={String(branch.id)}>
+                                        {branch.code} · {branch.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </div>
+                )}
                 {children}
                 <div className="flex flex-wrap items-end gap-2 md:col-span-4">
                     <Button type="button" onClick={onGenerate} disabled={loading || !periodId}>

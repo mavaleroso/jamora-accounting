@@ -37,25 +37,33 @@ import type {
     JournalOption,
 } from '@/types';
 
+type PartnerOption = { id: number; code: string; name: string; type: string };
+
+type ExtendedFormLine = JournalEntryFormLine & {
+    partner_id?: number | null;
+};
+
 type Props = {
     journals: JournalOption[];
     accounts: AccountOption[];
     costCenters: CostCenterOption[];
+    partners?: PartnerOption[];
     periods: AccountingPeriodOption[];
-    journalEntry?: JournalEntry;
+    journalEntry?: JournalEntry & { attachment_name?: string | null; attachment_url?: string | null };
 };
 
-function emptyLine(): JournalEntryFormLine {
+function emptyLine(): ExtendedFormLine {
     return {
         account_id: null,
         debit: '',
         credit: '',
         memo: '',
         cost_center_id: null,
+        partner_id: null,
     };
 }
 
-function mapEntryToFormLines(entry?: JournalEntry): JournalEntryFormLine[] {
+function mapEntryToFormLines(entry?: JournalEntry): ExtendedFormLine[] {
     if (!entry?.lines?.length) {
         return [emptyLine(), emptyLine()];
     }
@@ -66,6 +74,7 @@ function mapEntryToFormLines(entry?: JournalEntry): JournalEntryFormLine[] {
         credit: line.credit > 0 ? String(line.credit) : '',
         memo: line.memo ?? '',
         cost_center_id: line.cost_center_id ?? null,
+        partner_id: (line as unknown as { partner_id?: number | null }).partner_id ?? null,
     }));
 }
 
@@ -132,6 +141,7 @@ export default function JournalEntryFormPage({
     journals,
     accounts,
     costCenters,
+    partners = [],
     periods,
     journalEntry,
 }: Props) {
@@ -155,7 +165,8 @@ export default function JournalEntryFormPage({
     );
     const [reference, setReference] = React.useState(journalEntry?.reference ?? '');
     const [memo, setMemo] = React.useState(journalEntry?.memo ?? '');
-    const [lines, setLines] = React.useState<JournalEntryFormLine[]>(() => mapEntryToFormLines(journalEntry));
+    const [attachment, setAttachment] = React.useState<File | null>(null);
+    const [lines, setLines] = React.useState<ExtendedFormLine[]>(() => mapEntryToFormLines(journalEntry));
     const [processing, setProcessing] = React.useState(false);
 
     const totals = React.useMemo(() => {
@@ -165,7 +176,7 @@ export default function JournalEntryFormPage({
         return { totalDebit, totalCredit, difference };
     }, [lines]);
 
-    const updateLine = (index: number, patch: Partial<JournalEntryFormLine>) => {
+    const updateLine = (index: number, patch: Partial<ExtendedFormLine>) => {
         setLines((prev) =>
             prev.map((line, i) => (i === index ? { ...line, ...patch } : line)),
         );
@@ -182,6 +193,7 @@ export default function JournalEntryFormPage({
         entry_date: entryDate,
         reference: reference || null,
         memo: memo || null,
+        attachment,
         status,
         lines: lines.map((line) => ({
             account_id: line.account_id,
@@ -189,6 +201,7 @@ export default function JournalEntryFormPage({
             credit: parseAmount(line.credit),
             memo: line.memo || null,
             cost_center_id: line.cost_center_id,
+            partner_id: line.partner_id ?? null,
         })),
     });
 
@@ -292,6 +305,24 @@ export default function JournalEntryFormPage({
                                 placeholder="External reference"
                             />
                         </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="attachment">Supporting attachment (optional)</Label>
+                            <Input
+                                id="attachment"
+                                type="file"
+                                onChange={(e) => setAttachment(e.target.files?.[0] ?? null)}
+                            />
+                            {journalEntry?.attachment_name && journalEntry?.attachment_url && (
+                                <a
+                                    href={journalEntry.attachment_url}
+                                    className="text-primary inline-block text-xs hover:underline"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                >
+                                    Current attachment: {journalEntry.attachment_name}
+                                </a>
+                            )}
+                        </div>
                         <div className="space-y-2 md:col-span-2">
                             <Label htmlFor="memo">Memo</Label>
                             <Textarea
@@ -324,8 +355,9 @@ export default function JournalEntryFormPage({
                                         <TableHead className="min-w-[240px]">Account</TableHead>
                                         <TableHead className="w-[120px]">Debit</TableHead>
                                         <TableHead className="w-[120px]">Credit</TableHead>
-                                        <TableHead className="min-w-[160px]">Memo</TableHead>
-                                        <TableHead className="min-w-[180px]">Cost center</TableHead>
+                                        <TableHead className="min-w-[160px]">Description</TableHead>
+                                        <TableHead className="min-w-[160px]">Branch</TableHead>
+                                        <TableHead className="min-w-[180px]">Customer / Payer (optional)</TableHead>
                                         <TableHead className="w-[48px]" />
                                     </TableRow>
                                 </TableHeader>
@@ -407,6 +439,28 @@ export default function JournalEntryFormPage({
                                                                 value={String(center.id)}
                                                             >
                                                                 {center.code} — {center.name}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </TableCell>
+                                            <TableCell className="align-top">
+                                                <Select
+                                                    value={line.partner_id ? String(line.partner_id) : 'none'}
+                                                    onValueChange={(value) =>
+                                                        updateLine(index, {
+                                                            partner_id: value === 'none' ? null : Number(value),
+                                                        })
+                                                    }
+                                                >
+                                                    <SelectTrigger>
+                                                        <SelectValue placeholder="Optional customer" />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value="none">None</SelectItem>
+                                                        {partners.map((p) => (
+                                                            <SelectItem key={p.id} value={String(p.id)}>
+                                                                {p.name} ({p.code})
                                                             </SelectItem>
                                                         ))}
                                                     </SelectContent>

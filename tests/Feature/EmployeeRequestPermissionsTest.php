@@ -50,8 +50,8 @@ test('only the owner holds the permissions to decide on and handle employees\' r
         ->and($this->owner->can('requests.manage'))->toBeTrue()
         ->and($this->accountant->can('requests.approve'))->toBeFalse()
         ->and($this->accountant->can('requests.manage'))->toBeFalse()
-        // The Accountant still runs time records and payroll.
-        ->and($this->accountant->can('attendance.manage'))->toBeTrue()
+        // The Accountant still prepares payroll, while timekeeping management is owner-only.
+        ->and($this->accountant->can('attendance.manage'))->toBeFalse()
         ->and($this->accountant->can('payroll.manage'))->toBeTrue();
 });
 

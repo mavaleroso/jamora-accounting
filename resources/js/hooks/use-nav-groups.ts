@@ -51,15 +51,18 @@ export const overviewNavItem: NavItem = { title: 'Overview', href: '/overview', 
 
 const accountingNavItems: NavItem[] = [
     { title: 'Financial Dashboard', href: '/accounting/dashboard', icon: LayoutGrid },
+    { title: 'Daily Closing', href: '/accounting/daily-closings', icon: CalendarCheck },
     { title: 'Non-Cash Journals', href: '/accounting/journal-entries', icon: Receipt },
     { title: 'Cash & Bank Records', href: '/accounting/cash-bank-records', icon: Wallet },
+    { title: 'Opening Balances', href: '/accounting/opening-balances', icon: Scale },
     { title: 'Chart of Accounts', href: '/accounting/chart-of-accounts', icon: BookOpen },
     { title: 'General Ledger', href: '/accounting/general-ledger', icon: Landmark },
     { title: 'Accounting Periods', href: '/accounting/periods', icon: CalendarRange },
 ];
 
 const billingNavItems: NavItem[] = [
-    { title: 'Invoices & Billing', href: '/billing/invoices', icon: Receipt },
+    { title: 'Sales Invoices', href: '/billing/invoices', icon: Receipt },
+    { title: 'Collections', href: '/billing/collections', icon: Banknote },
     { title: 'Customer Deposits', href: '/billing/deposits', icon: Wallet },
 ];
 
@@ -143,7 +146,14 @@ const reportsNavItems: NavItem[] = [
         href: '/reports/ar-aging',
         icon: FileSpreadsheet,
         section: RECEIVABLES,
-        description: 'Unpaid invoices by how long they have been due.',
+        description: 'Unpaid receivables per customer and per payer by age.',
+    },
+    {
+        title: 'Customer Statements',
+        href: '/reports/operations/customer-statement',
+        icon: Users,
+        section: RECEIVABLES,
+        description: 'Statement of account per patient and per payer.',
     },
     {
         title: 'AP Aging',
@@ -153,11 +163,32 @@ const reportsNavItems: NavItem[] = [
         description: 'Unpaid bills by how long they have been due.',
     },
     {
-        title: 'Collections by Method',
+        title: 'Collections by Mode',
         href: '/reports/operations/collections',
         icon: CreditCard,
         section: RECEIVABLES,
-        description: 'Payments received, split by cash, card, bank and e-wallet.',
+        description: 'Payments received by cash, cheque, PDC, card, GCash and bank transfer.',
+    },
+    {
+        title: 'Daily Closing Report',
+        href: '/reports/operations/daily-closings',
+        icon: CalendarCheck,
+        section: RECEIVABLES,
+        description: 'Daily cashier closing, cash count, short/over and bank deposits per branch.',
+    },
+    {
+        title: 'Cheques on Hand',
+        href: '/reports/operations/cheques-on-hand',
+        icon: Banknote,
+        section: RECEIVABLES,
+        description: 'Undeposited cheques and post-dated cheques on hand.',
+    },
+    {
+        title: 'Bank Ledger',
+        href: '/reports/operations/bank-ledger',
+        icon: Landmark,
+        section: RECEIVABLES,
+        description: 'Per-account bank register with deposits, withdrawals, running balance and reconciliation status.',
     },
     {
         title: 'Deposits Liability',
@@ -165,6 +196,20 @@ const reportsNavItems: NavItem[] = [
         icon: Wallet,
         section: RECEIVABLES,
         description: 'Customer deposits not yet applied to an invoice.',
+    },
+    {
+        title: 'Sales Register',
+        href: '/reports/operations/sales-register',
+        icon: Receipt,
+        section: TAX_OPERATIONS,
+        description: 'Invoice register with VATable sales, VAT-exempt sales, discounts and output VAT.',
+    },
+    {
+        title: 'Senior / PWD Discounts',
+        href: '/reports/operations/senior-pwd',
+        icon: Users,
+        section: TAX_OPERATIONS,
+        description: 'Senior citizen and PWD discount list with name and ID no.',
     },
     { title: 'Daily Sales', href: '/reports/operations/daily-sales', icon: Receipt, section: TAX_OPERATIONS, description: 'Sales per day.' },
     {
@@ -175,7 +220,14 @@ const reportsNavItems: NavItem[] = [
         description: 'Output and input VAT for the period.',
     },
     {
-        title: 'Withholding Tax (2307)',
+        title: 'Tax Withheld by Payer (2307)',
+        href: '/reports/operations/cwt-2307',
+        icon: Calculator,
+        section: TAX_OPERATIONS,
+        description: 'Creditable withholding tax (BIR 2307) withheld by payers on collections.',
+    },
+    {
+        title: 'Supplier EWT (2307)',
         href: '/reports/operations/ewt-2307',
         icon: Calculator,
         section: TAX_OPERATIONS,
@@ -231,10 +283,14 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
             switch (item.href) {
                 case '/accounting/dashboard':
                     return can('dashboard.view');
+                case '/accounting/daily-closings':
+                    return canAny(['billing.view', 'billing.collect', 'banks.view', 'journals.view']);
                 case '/accounting/journal-entries':
                     return canAny(['journals.view', 'journals.create', 'journals.update', 'journals.post']);
                 case '/accounting/cash-bank-records':
                     return canAny(['banks.view', 'journals.view', 'banks.manage', 'journals.create']);
+                case '/accounting/opening-balances':
+                    return canAny(['accounts.manage', 'journals.create']);
                 case '/accounting/chart-of-accounts':
                     return canAny(['accounts.view', 'accounts.manage']);
                 case '/accounting/general-ledger':
@@ -249,6 +305,7 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
     const filteredBilling = billingNavItems.filter((item) => {
         switch (item.href) {
             case '/billing/invoices':
+            case '/billing/collections':
             case '/billing/deposits':
                 return canAny(['billing.view', 'billing.manage', 'billing.collect']);
             default:
@@ -277,13 +334,21 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
             case '/reports/ap-aging':
                 return can('reports.ap-aging.view');
             case '/reports/operations/daily-sales':
+            case '/reports/operations/sales-register':
+            case '/reports/operations/senior-pwd':
             case '/reports/operations/collections':
+            case '/reports/operations/daily-closings':
+            case '/reports/operations/cheques-on-hand':
                 return can('reports.daily-sales.view');
+            case '/reports/operations/bank-ledger':
+                return can('banks.view');
             case '/reports/operations/vat-summary':
+            case '/reports/operations/cwt-2307':
             case '/reports/operations/ewt-2307':
                 return can('reports.vat-summary.view');
             case '/reports/operations/cogs':
                 return can('reports.income-statement.view');
+            case '/reports/operations/customer-statement':
             case '/reports/operations/deposits':
                 return can('reports.ar-aging.view');
             default:
@@ -393,6 +458,10 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
                 return { ...item, title: 'My Schedule' };
             }
 
+            if (item.href === '/employee-management/performance' && (viewingAsEmployee || !can('evaluations.manage'))) {
+                return { ...item, title: 'My Reviews' };
+            }
+
             if (!isEmployee) return item;
 
             if (item.href === '/employee-management/portal') {
@@ -443,6 +512,7 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
     const hrefIs = (href: string) => (item: NavItem) => item.href === href;
     const hrefIsNot = (href: string) => (item: NavItem) => item.href !== href;
     const CASH_BANK = '/accounting/cash-bank-records';
+    const DAILY_CLOSING = '/accounting/daily-closings';
     const POSTING_RULES = '/integration/optical/rules';
 
     // Grouped by the job being done rather than by module: the day's transactions, the books they end up in, the
@@ -455,6 +525,7 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
                   icon: Briefcase,
                   items: [
                       ...filteredBilling,
+                      ...filteredAccounting.filter(hrefIs(DAILY_CLOSING)),
                       ...filteredAp,
                       ...filteredAccounting.filter(hrefIs(CASH_BANK)),
                       ...filteredIntegration.filter(hrefIsNot(POSTING_RULES)).reverse(),
@@ -463,7 +534,10 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
               {
                   title: 'Books',
                   icon: BookOpen,
-                  items: [...filteredAccounting.filter(hrefIsNot(CASH_BANK)), ...filteredBanks.filter(hrefIs('/banks/reconciliations'))],
+                  items: [
+                      ...filteredAccounting.filter((item) => item.href !== CASH_BANK && item.href !== DAILY_CLOSING),
+                      ...filteredBanks.filter(hrefIs('/banks/reconciliations')),
+                  ],
               },
               { title: 'People', icon: Users, items: filteredEmployeeMgmt },
               { title: 'Reports', icon: BarChart3, items: filteredReports, hub: { title: 'Reports', href: REPORTS_HUB_URL, icon: BarChart3 } },

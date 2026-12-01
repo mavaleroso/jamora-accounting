@@ -85,6 +85,28 @@ return [
             ]) : [],
         ],
 
+        // Writable connection to optical-new's database, used ONLY by OpticalInvoiceWriter to record Sales Invoices
+        // (orders, order_items, order_sales_invoices) and mark sold stock rows (is_sold) so sales are entered once.
+        'optical_write' => [
+            'driver' => 'mysql',
+            'host' => env('OPTICAL_WRITE_DB_HOST', env('OPTICAL_DB_HOST', env('DB_HOST', '127.0.0.1'))),
+            'port' => env('OPTICAL_WRITE_DB_PORT', env('OPTICAL_DB_PORT', env('DB_PORT', '3306'))),
+            'database' => env('OPTICAL_WRITE_DB_DATABASE', env('OPTICAL_DB_DATABASE')),
+            'username' => env('OPTICAL_WRITE_DB_USERNAME', env('OPTICAL_DB_USERNAME', env('DB_USERNAME', 'root'))),
+            'password' => env('OPTICAL_WRITE_DB_PASSWORD', env('OPTICAL_DB_PASSWORD', env('DB_PASSWORD', ''))),
+            'unix_socket' => env('OPTICAL_WRITE_DB_SOCKET', env('OPTICAL_DB_SOCKET', '')),
+            'charset' => env('OPTICAL_DB_CHARSET', 'utf8mb4'),
+            'collation' => env('OPTICAL_DB_COLLATION', 'utf8mb4_unicode_ci'),
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => true,
+            'engine' => null,
+            'options' => extension_loaded('pdo_mysql') ? array_filter([
+                PDO::MYSQL_ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                PDO::ATTR_TIMEOUT => 5,
+            ]) : [],
+        ],
+
         'mariadb' => [
             'driver' => 'mariadb',
             'url' => env('DB_URL'),

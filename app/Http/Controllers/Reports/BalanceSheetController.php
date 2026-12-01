@@ -25,6 +25,7 @@ class BalanceSheetController extends Controller
     {
         return Inertia::render('reports/balance-sheet/page', [
             'periods' => $this->periodOptions(),
+            'costCenters' => $this->branchOptions(),
         ]);
     }
 
@@ -32,9 +33,11 @@ class BalanceSheetController extends Controller
     {
         $validated = $request->validate([
             'period_id' => ['required', 'integer', 'exists:accounting_periods,id'],
+            'cost_center_id' => ['nullable', 'integer', 'exists:cost_centers,id'],
         ]);
 
-        $statement = $this->financialStatementService->balanceSheet((int) $validated['period_id']);
+        $branchId = isset($validated['cost_center_id']) ? (int) $validated['cost_center_id'] : null;
+        $statement = $this->financialStatementService->balanceSheet((int) $validated['period_id'], $branchId);
 
         return response()->json($statement);
     }
@@ -43,9 +46,11 @@ class BalanceSheetController extends Controller
     {
         $validated = $request->validate([
             'period_id' => ['required', 'integer', 'exists:accounting_periods,id'],
+            'cost_center_id' => ['nullable', 'integer', 'exists:cost_centers,id'],
         ]);
 
-        $statement = $this->financialStatementService->balanceSheet((int) $validated['period_id']);
+        $branchId = isset($validated['cost_center_id']) ? (int) $validated['cost_center_id'] : null;
+        $statement = $this->financialStatementService->balanceSheet((int) $validated['period_id'], $branchId);
 
         return Excel::download(
             new BalanceSheetExport($statement),

@@ -68,7 +68,7 @@ export function TextCombobox({ id, value, onValueChange, options, placeholder = 
                     aria-expanded={open}
                     aria-invalid={ariaInvalid}
                     disabled={disabled}
-                    className={cn('h-9 w-full justify-between border-input font-normal shadow-xs', !value && 'text-muted-foreground', className)}
+                    className={cn('h-9 w-full min-w-0 justify-between overflow-hidden border-input font-normal shadow-xs', !value && 'text-muted-foreground', className)}
                 >
                     <span className="truncate">{value || placeholder}</span>
                     <ChevronDownIcon className="size-4 shrink-0 opacity-50" />

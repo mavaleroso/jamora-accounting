@@ -21,8 +21,10 @@ use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Models\User;
 use App\Services\Accounting\JournalPostingService;
+use App\Services\People\AttendanceCalculator;
 use App\Support\ChartOfAccounts;
 use Carbon\Carbon;
+use Carbon\CarbonPeriod;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -42,7 +44,8 @@ class PayrollService
 {
     public function __construct(
         protected JournalPostingService $journalPostingService,
-        protected PayrollCalculator $calculator
+        protected PayrollCalculator $calculator,
+        protected AttendanceCalculator $attendance
     ) {}
 
     /**
@@ -377,7 +380,390 @@ class PayrollService
         return $items;
     }
 
+    /**
+     * Per-employee timesheet readiness breakdown for a pay period, shown in the pre-compute review modal
+     * so unapproved days, missing punches, unrecorded working days, and pending requests can be inspected
+     * and resolved before generating payroll.
+     *
+     * @return array<string, mixed>
+     */
+    public function timesheetReview(PayrollPeriod $period): array
+    {
+        $start = $period->start_date->toDateString();
+        $end = $period->end_date->toDateString();
+        $today = Carbon::today();
+        $todayStr = $today->toDateString();
+
+        $employees = $this->eligibleEmployees($period);
+        $employeeIds = $employees->pluck('id');
+
+        $dtrsByEmployee = DtrEntry::query()
+            ->withoutEntityScope()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereBetween('work_date', [$start, $end])
+            ->orderBy('work_date')
+            ->get()
+            ->groupBy('employee_id');
+
+        $pendingAttendanceRequests = AttendanceRequest::query()
+            ->withoutEntityScope()
+            ->whereIn('employee_id', $employeeIds)
+            ->where('status', 'pending')
+            ->whereBetween('work_date', [$start, $end])
+            ->orderBy('work_date')
+            ->get();
+
+        $pendingCorrectionsByKey = $pendingAttendanceRequests
+            ->where('request_type', AttendanceRequest::TYPE_CORRECTION)
+            ->keyBy(fn (AttendanceRequest $r) => $r->employee_id.'|'.$r->work_date->toDateString());
+
+        $pendingAttByEmployee = $pendingAttendanceRequests->groupBy('employee_id');
+
+        $pendingLeavesByEmployee = LeaveRequest::query()
+            ->withoutEntityScope()
+            ->with('type:id,code,name')
+            ->whereIn('employee_id', $employeeIds)
+            ->where('status', LeaveRequest::STATUS_PENDING)
+            ->whereDate('start_date', '<=', $end)
+            ->whereDate('end_date', '>=', $start)
+            ->orderBy('start_date')
+            ->get()
+            ->groupBy('employee_id');
+
+        $holidayCache = [];
+        $isHoliday = function (int $entityId, Carbon $date) use (&$holidayCache): bool {
+            $key = $entityId.'|'.$date->toDateString();
+
+            return $holidayCache[$key] ??= (bool) $this->attendance->holidayFor($entityId, $date);
+        };
+
+        $summary = [
+            'employees' => $employees->count(),
+            'ready_employees' => 0,
+            'employees_with_issues' => 0,
+            'approved' => 0,
+            'locked' => 0,
+            'open' => 0,
+            'ready_to_approve' => 0,
+            'incomplete' => 0,
+            'rejected' => 0,
+            'missing_days' => 0,
+            'past_missing_days' => 0,
+            'pending_corrections' => 0,
+            'pending_requests' => 0,
+            'total_regular_hours' => 0.0,
+            'total_ot_hours' => 0.0,
+        ];
+
+        $pastMissingDates = [];
+        $employeeRows = [];
+
+        foreach ($employees as $employee) {
+            $from = $period->start_date->copy();
+            $to = $period->end_date->copy();
+            if ($employee->hire_date && $employee->hire_date->gt($from)) {
+                $from = $employee->hire_date->copy()->startOfDay();
+            }
+            if ($employee->separation_date && $employee->separation_date->lt($to)) {
+                $to = $employee->separation_date->copy()->startOfDay();
+            }
+
+            $empDtrs = $dtrsByEmployee->get($employee->id, collect())
+                ->keyBy(fn (DtrEntry $d) => Carbon::parse($d->work_date)->toDateString());
+
+            $counts = [
+                'scheduled_days' => 0,
+                'recorded_days' => 0,
+                'approved' => 0,
+                'locked' => 0,
+                'open' => 0,
+                'ready_to_approve' => 0,
+                'incomplete' => 0,
+                'rejected' => 0,
+                'missing_days' => 0,
+                'past_missing_days' => 0,
+                'pending_corrections' => 0,
+                'regular_hours' => 0.0,
+                'ot_hours' => 0.0,
+                'tardiness_minutes' => 0,
+                'undertime_minutes' => 0,
+            ];
+
+            $days = [];
+
+            foreach (CarbonPeriod::create($period->start_date, $period->end_date) as $date) {
+                $dateStr = $date->toDateString();
+                $dtr = $empDtrs->get($dateStr);
+
+                if ($date->lt($from) || $date->gt($to)) {
+                    continue;
+                }
+
+                $schedule = $dtr?->day_type
+                    ? null
+                    : $this->attendance->scheduleFor($employee, $date);
+                $isRestDay = $dtr?->day_type
+                    ? str_contains($dtr->day_type, 'rest_day')
+                    : (bool) $schedule?->isRestDay;
+
+                $holiday = $isHoliday((int) $employee->entity_id, $date);
+
+                if (! $dtr) {
+                    if (! $isRestDay && ! $holiday) {
+                        $counts['scheduled_days']++;
+                        $counts['missing_days']++;
+                        $isPast = $date->lt($today);
+                        if ($isPast) {
+                            $counts['past_missing_days']++;
+                            $pastMissingDates[$dateStr] = true;
+                        }
+
+                        $days[] = [
+                            'date' => $dateStr,
+                            'is_missing' => true,
+                            'is_past' => $isPast,
+                            'is_today_or_past' => $date->lte($today),
+                            'dtr_id' => null,
+                            'time_in' => null,
+                            'break_out' => null,
+                            'break_in' => null,
+                            'time_out' => null,
+                            'scheduled_in' => $schedule?->start ? substr($schedule->start, 0, 5) : null,
+                            'scheduled_out' => $schedule?->end ? substr($schedule->end, 0, 5) : null,
+                            'regular_hours' => 0.0,
+                            'ot_hours_approved' => 0.0,
+                            'tardiness_minutes' => 0,
+                            'undertime_minutes' => 0,
+                            'day_type' => 'regular',
+                            'attendance_status' => 'missing',
+                            'status' => null,
+                            'notes' => null,
+                            'pending_correction' => null,
+                        ];
+                    }
+
+                    continue;
+                }
+
+                if (! $isRestDay && ! $holiday) {
+                    $counts['scheduled_days']++;
+                }
+
+                $correction = $pendingCorrectionsByKey->get($employee->id.'|'.$dateStr);
+                if ($correction) {
+                    $counts['pending_corrections']++;
+                }
+
+                if ($dtr->status === DtrEntry::STATUS_APPROVED) {
+                    $counts['approved']++;
+                } elseif ($dtr->status === DtrEntry::STATUS_LOCKED) {
+                    $counts['locked']++;
+                } elseif ($dtr->status === DtrEntry::STATUS_REJECTED) {
+                    $counts['rejected']++;
+                } else {
+                    $counts['open']++;
+                    if ($dtr->attendance_status !== 'incomplete' && ! $correction) {
+                        $counts['ready_to_approve']++;
+                    }
+                }
+
+                if ($dtr->status !== DtrEntry::STATUS_REJECTED) {
+                    $counts['recorded_days']++;
+                    if ($dtr->attendance_status === 'incomplete') {
+                        $counts['incomplete']++;
+                    }
+                    $counts['regular_hours'] += (float) $dtr->regular_hours;
+                    $counts['ot_hours'] += (float) $dtr->ot_hours_approved;
+                    $counts['tardiness_minutes'] += (int) round((float) $dtr->tardiness_minutes);
+                    $counts['undertime_minutes'] += (int) round((float) $dtr->undertime_minutes);
+                }
+
+                $days[] = [
+                    'date' => $dateStr,
+                    'is_missing' => false,
+                    'is_past' => $date->lt($today),
+                    'is_today_or_past' => $date->lte($today),
+                    'dtr_id' => $dtr->id,
+                    'time_in' => $dtr->time_in ? substr((string) $dtr->time_in, 0, 5) : null,
+                    'break_out' => $dtr->break_out ? substr((string) $dtr->break_out, 0, 5) : null,
+                    'break_in' => $dtr->break_in ? substr((string) $dtr->break_in, 0, 5) : null,
+                    'time_out' => $dtr->time_out ? substr((string) $dtr->time_out, 0, 5) : null,
+                    'scheduled_in' => $dtr->scheduled_in ? substr((string) $dtr->scheduled_in, 0, 5) : null,
+                    'scheduled_out' => $dtr->scheduled_out ? substr((string) $dtr->scheduled_out, 0, 5) : null,
+                    'regular_hours' => round((float) $dtr->regular_hours, 2),
+                    'ot_hours_approved' => round((float) $dtr->ot_hours_approved, 2),
+                    'tardiness_minutes' => (int) round((float) $dtr->tardiness_minutes),
+                    'undertime_minutes' => (int) round((float) $dtr->undertime_minutes),
+                    'day_type' => $dtr->day_type ?: 'regular',
+                    'attendance_status' => $dtr->attendance_status,
+                    'status' => $dtr->status,
+                    'notes' => $dtr->notes,
+                    'pending_correction' => $correction ? [
+                        'id' => $correction->id,
+                        'requested_time_in' => $correction->requested_time_in ? substr((string) $correction->requested_time_in, 0, 5) : null,
+                        'requested_break_out' => $correction->requested_break_out ? substr((string) $correction->requested_break_out, 0, 5) : null,
+                        'requested_break_in' => $correction->requested_break_in ? substr((string) $correction->requested_break_in, 0, 5) : null,
+                        'requested_time_out' => $correction->requested_time_out ? substr((string) $correction->requested_time_out, 0, 5) : null,
+                        'reason' => $correction->reason,
+                    ] : null,
+                ];
+            }
+
+            $empPendingAtt = $pendingAttByEmployee->get($employee->id, collect());
+            $empPendingLeaves = $pendingLeavesByEmployee->get($employee->id, collect());
+            $pendingItems = [
+                ...$empPendingAtt->map(fn (AttendanceRequest $r) => [
+                    'kind' => 'attendance',
+                    'id' => $r->id,
+                    'type' => $r->request_type,
+                    'date_label' => $r->work_date->toDateString(),
+                    'reason' => $r->reason,
+                ])->all(),
+                ...$empPendingLeaves->map(fn (LeaveRequest $l) => [
+                    'kind' => 'leave',
+                    'id' => $l->id,
+                    'type' => $l->type?->name ?? 'Leave',
+                    'date_label' => $l->start_date->toDateString() === $l->end_date->toDateString()
+                        ? $l->start_date->toDateString()
+                        : $l->start_date->toDateString().' – '.$l->end_date->toDateString(),
+                    'reason' => $l->reason,
+                ])->all(),
+            ];
+
+            $pendingCount = count($pendingItems);
+            $blockingCount = $counts['open'] + $counts['incomplete'] + $counts['missing_days'];
+            $status = $blockingCount > 0
+                ? 'needs_attention'
+                : ($pendingCount > 0 ? 'warning' : 'ready');
+
+            if ($status === 'needs_attention') {
+                $summary['employees_with_issues']++;
+            } else {
+                $summary['ready_employees']++;
+            }
+
+            $summary['approved'] += $counts['approved'];
+            $summary['locked'] += $counts['locked'];
+            $summary['open'] += $counts['open'];
+            $summary['ready_to_approve'] += $counts['ready_to_approve'];
+            $summary['incomplete'] += $counts['incomplete'];
+            $summary['rejected'] += $counts['rejected'];
+            $summary['missing_days'] += $counts['missing_days'];
+            $summary['past_missing_days'] += $counts['past_missing_days'];
+            $summary['pending_corrections'] += $counts['pending_corrections'];
+            $summary['pending_requests'] += $pendingCount;
+            $summary['total_regular_hours'] += $counts['regular_hours'];
+            $summary['total_ot_hours'] += $counts['ot_hours'];
+
+            $employeeRows[] = [
+                'employee' => [
+                    'id' => $employee->id,
+                    'employee_code' => $employee->employee_code,
+                    'name' => $employee->name,
+                    'position' => $employee->position,
+                    'avatar_url' => $employee->avatar_url,
+                    'pay_type' => $employee->pay_type ?: 'monthly',
+                ],
+                'status' => $status,
+                'blocking_issues' => $blockingCount,
+                'pending_requests' => $pendingCount,
+                'scheduled_days' => $counts['scheduled_days'],
+                'recorded_days' => $counts['recorded_days'],
+                'approved' => $counts['approved'],
+                'locked' => $counts['locked'],
+                'open' => $counts['open'],
+                'ready_to_approve' => $counts['ready_to_approve'],
+                'incomplete' => $counts['incomplete'],
+                'rejected' => $counts['rejected'],
+                'missing_days' => $counts['missing_days'],
+                'past_missing_days' => $counts['past_missing_days'],
+                'pending_corrections' => $counts['pending_corrections'],
+                'regular_hours' => round($counts['regular_hours'], 2),
+                'ot_hours' => round($counts['ot_hours'], 2),
+                'tardiness_minutes' => $counts['tardiness_minutes'],
+                'undertime_minutes' => $counts['undertime_minutes'],
+                'days' => $days,
+                'pending_items' => $pendingItems,
+            ];
+        }
+
+        // Put employees needing attention first so reviewers immediately see what needs resolving.
+        usort($employeeRows, function (array $a, array $b) {
+            $rank = ['needs_attention' => 0, 'warning' => 1, 'ready' => 2];
+            $cmp = ($rank[$a['status']] ?? 2) <=> ($rank[$b['status']] ?? 2);
+
+            return $cmp !== 0 ? $cmp : strcmp($a['employee']['name'], $b['employee']['name']);
+        });
+
+        ksort($pastMissingDates);
+        $summary['total_regular_hours'] = round($summary['total_regular_hours'], 2);
+        $summary['total_ot_hours'] = round($summary['total_ot_hours'], 2);
+        $summary['is_ready'] = ($summary['open'] + $summary['incomplete'] + $summary['missing_days']) === 0;
+
+        $activeRun = $period->activeRun()->first();
+
+        return [
+            'period' => [
+                'id' => $period->id,
+                'code' => $period->code,
+                'start_date' => $start,
+                'end_date' => $end,
+                'pay_date' => $period->pay_date?->toDateString(),
+                'cutoff_open' => $end >= $todayStr,
+                'has_draft' => (bool) $activeRun?->isDraft(),
+                'run_id' => $activeRun?->id,
+            ],
+            'summary' => $summary,
+            'employees' => $employeeRows,
+            'past_missing_dates' => array_keys($pastMissingDates),
+            'today' => $todayStr,
+        ];
+    }
+
+    /**
+     * Close all past working days inside a pay period that have missing time records for the period's company.
+     *
+     * @return array{dates_closed: int, absent: int, on_leave: int, official_business: int, holiday: int, skipped: int}
+     */
+    public function closeMissingDays(PayrollPeriod $period): array
+    {
+        $review = $this->timesheetReview($period);
+        $dates = $review['past_missing_dates'];
+
+        $summary = ['dates_closed' => 0, 'absent' => 0, 'on_leave' => 0, 'official_business' => 0, 'holiday' => 0, 'skipped' => 0];
+        foreach ($dates as $date) {
+            foreach ($this->attendance->closeDay((int) $period->entity_id, $date) as $k => $v) {
+                $summary[$k] = ($summary[$k] ?? 0) + $v;
+            }
+            $summary['dates_closed']++;
+        }
+
+        return $summary;
+    }
+
     // -----------------------------------------------------------------------------------------
+
+    /**
+     * Everyone employed at any point of the cut-off and set to be paid.
+     *
+     * @return Collection<int, Employee>
+     */
+    protected function eligibleEmployees(PayrollPeriod $period): Collection
+    {
+        $start = $period->start_date->toDateString();
+        $end = $period->end_date->toDateString();
+
+        return Employee::query()
+            ->withoutEntityScope()
+            ->where('entity_id', $period->entity_id)
+            ->where('is_active', true)
+            ->where(fn ($q) => $q->whereNull('hire_date')->orWhereDate('hire_date', '<=', $end))
+            ->where(fn ($q) => $q->whereNull('separation_date')->orWhereDate('separation_date', '>=', $start))
+            ->whereIn('employment_status', ['active', 'separated'])
+            ->orderBy('lastname')
+            ->orderBy('firstname')
+            ->get();
+    }
 
     protected function computeInto(PayrollRun $run, PayrollPeriod $period, int $userId): void
     {
@@ -386,16 +772,7 @@ class PayrollService
 
         $run->payslips()->delete();
 
-        // Everyone employed at any point of the cut-off and set to be paid.
-        $employees = Employee::query()
-            ->withoutEntityScope()
-            ->where('entity_id', $period->entity_id)
-            ->where('is_active', true)
-            ->where(fn ($q) => $q->whereNull('hire_date')->orWhereDate('hire_date', '<=', $end))
-            ->where(fn ($q) => $q->whereNull('separation_date')->orWhereDate('separation_date', '>=', $start))
-            ->whereIn('employment_status', ['active', 'separated'])
-            ->orderBy('lastname')
-            ->get();
+        $employees = $this->eligibleEmployees($period);
 
         $dtrs = DtrEntry::query()
             ->withoutEntityScope()

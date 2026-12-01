@@ -15,7 +15,7 @@ import { formatPhpCurrency } from '@/lib/currency';
 import { hasPermission } from '@/lib/permissions';
 import { toast } from '@/lib/toast';
 import type { Auth, BreadcrumbItem } from '@/types';
-import { ReportToolbar } from '../components/report-toolbar';
+import { type ReportBranchOption, ReportToolbar } from '../components/report-toolbar';
 import { buildExportUrl, getCsrfToken, type ReportPeriodOption } from '../components/report-utils';
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -32,13 +32,15 @@ type TrialBalanceRow = {
 
 type Props = {
     periods: ReportPeriodOption[];
+    costCenters?: ReportBranchOption[];
 };
 
-export default function TrialBalancePage({ periods }: Props) {
+export default function TrialBalancePage({ periods, costCenters = [] }: Props) {
     const { auth } = usePage<{ auth: Auth }>().props;
     const canExport = hasPermission(auth, 'reports.export');
 
     const [periodId, setPeriodId] = React.useState(periods[0] ? String(periods[0].id) : '');
+    const [branchId, setBranchId] = React.useState('all');
     const [rows, setRows] = React.useState<TrialBalanceRow[]>([]);
     const [totals, setTotals] = React.useState({ debit: 0, credit: 0 });
     const [loading, setLoading] = React.useState(false);
@@ -61,7 +63,10 @@ export default function TrialBalancePage({ periods }: Props) {
                     Accept: 'application/json',
                     'X-XSRF-TOKEN': getCsrfToken(),
                 },
-                body: JSON.stringify({ period_id: Number(periodId) }),
+                body: JSON.stringify({
+                    period_id: Number(periodId),
+                    cost_center_id: branchId !== 'all' ? Number(branchId) : null,
+                }),
                 credentials: 'same-origin',
             });
 
@@ -79,10 +84,11 @@ export default function TrialBalancePage({ periods }: Props) {
         } finally {
             setLoading(false);
         }
-    }, [periodId]);
+    }, [periodId, branchId]);
 
     const exportUrl = buildExportUrl('/reports/trial-balance/export', {
         period_id: periodId ? Number(periodId) : undefined,
+        cost_center_id: branchId !== 'all' ? Number(branchId) : undefined,
     });
 
     return (
@@ -98,6 +104,9 @@ export default function TrialBalancePage({ periods }: Props) {
                     periods={periods}
                     periodId={periodId}
                     onPeriodChange={setPeriodId}
+                    costCenters={costCenters}
+                    branchId={branchId}
+                    onBranchChange={setBranchId}
                     onGenerate={generate}
                     loading={loading}
                     canExport={canExport && loaded}

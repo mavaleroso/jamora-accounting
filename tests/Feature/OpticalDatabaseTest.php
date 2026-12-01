@@ -265,7 +265,11 @@ test('the books follow the POS\'s database: a payment, the completed sale, and i
     }
     $this->seed(AccountingSetupSeeder::class);
     app(EntityContext::class)->clear();
-    config(['optical.start_date' => null]);
+    config([
+        'optical.start_date' => null,
+        'optical.sync_sales' => true,
+        'optical.sync_deposits' => true,
+    ]);
     $check = fn () => app(OpticalSyncService::class)->catchUp(scheduled: true);
     $clinic = Entity::where('code', 'A_JAMORA')->value('id');
 
@@ -305,4 +309,184 @@ test('the books follow the POS\'s database: a payment, the completed sale, and i
         ->and($deposit->fresh()->status)->toBe('open')
         // The POS itself was only ever read.
         ->and(DB::connection('optical')->table('orders')->where('id', $order)->value('ts_no'))->toBe('26-11-00001');
+});
+
+test('manual sales invoice creation is disabled: direct /billing/invoices/create redirects to the queue, POST without optical_order_id is rejected, and OpticalInvoiceWriter never creates new orders in optical-new', function () {
+    config(['accounting.approve_source_documents' => false, 'accounting.auto_post_source_documents' => true, 'optical.write_back_invoices' => true]);
+
+    $jam = Entity::create(['code' => 'JAM_OPTICUS', 'name' => 'JAM Opticus', 'is_active' => true, 'settings' => ['optical_map' => 'wholesale']]);
+    $this->seed(AccountingSetupSeeder::class);
+    app(EntityContext::class)->set($jam);
+
+    foreach (['billing.view', 'billing.manage', 'billing.collect'] as $perm) {
+        \Spatie\Permission\Models\Permission::findOrCreate($perm, 'web');
+    }
+    $user = User::factory()->create();
+    $user->givePermissionTo(['billing.view', 'billing.manage', 'billing.collect']);
+    $user->entities()->attach($jam->id, ['is_default' => true]);
+    $this->actingAs($user);
+
+    $branch = \App\Models\CostCenter::where('code', 'MAIN')->firstOrFail();
+    $patient = \App\Models\Partner::create(['entity_id' => $jam->id, 'code' => 'P-900', 'name' => 'Maria Clara', 'type' => 'patient', 'is_active' => true]);
+
+    // 1. Visiting /billing/invoices/create without an Optical POS order redirects to the Ready-to-Bill queue
+    $this->get('/billing/invoices/create')
+        ->assertRedirect(route('billing.invoices.index', ['tab' => 'queue']));
+
+    // 2. Posting a manual sales invoice without optical_order_id is rejected
+    $this->post('/billing/invoices', [
+        'cost_center_id' => $branch->id,
+        'partner_id' => $patient->id,
+        'invoice_no' => 'SI-MANUAL-BLOCK',
+        'invoice_date' => $this->today,
+        'pricing_type' => 'retail',
+        'lines' => [
+            ['line_type' => 'product', 'description' => 'Manual frame', 'quantity' => 1, 'unit_price' => 2500, 'discount_type' => 'none'],
+        ],
+    ])->assertSessionHasErrors('optical_order_id');
+
+    // 3. Even if InvoiceService::create() is called directly without a matching POS order, OpticalInvoiceWriter never creates synthetic orders in optical-new
+    $unlinked = app(\App\Services\Billing\InvoiceService::class)->create([
+        'cost_center_id' => $branch->id,
+        'partner_id' => $patient->id,
+        'invoice_no' => 'SI-NO-POS',
+        'invoice_date' => $this->today,
+        'post_immediately' => true,
+    ], [
+        ['line_type' => 'product', 'description' => 'Internal', 'quantity' => 1, 'unit_price' => 1000, 'discount_type' => 'none'],
+    ], $user->id);
+
+    expect($unlinked->fresh()->optical_order_id)->toBeNull()
+        ->and(DB::connection('optical')->table('orders')->count())->toBe(0);
+});
+
+test('Option 1 write-back: invoicing an existing optical-new Job Slip updates that order instead of duplicating it and marks its items sold', function () {
+    config(['accounting.approve_source_documents' => false, 'accounting.auto_post_source_documents' => true, 'optical.write_back_invoices' => true]);
+
+    $jam = Entity::create(['code' => 'JAM_OPTICUS', 'name' => 'JAM Opticus', 'is_active' => true]);
+    $this->seed(AccountingSetupSeeder::class);
+    app(EntityContext::class)->set($jam);
+
+    $user = User::factory()->create();
+    $branch = \App\Models\CostCenter::where('code', 'MAIN')->firstOrFail();
+    $patient = \App\Models\Partner::create(['entity_id' => $jam->id, 'code' => 'P-901', 'name' => 'Juan Dela Cruz', 'type' => 'patient', 'is_active' => true]);
+
+    $existingOrderId = posOrder(['ts_no' => 'JS-EXISTING-42', 'si' => null, 'completed' => null, 'amount_paid' => 0, 'payment_status' => 'unpaid']);
+
+    $invoice = app(\App\Services\Billing\InvoiceService::class)->create([
+        'cost_center_id' => $branch->id,
+        'partner_id' => $patient->id,
+        'invoice_no' => 'SI-LINK-42',
+        'bir_si_or_no' => 'SI-LINK-42',
+        'job_slip_no' => 'JS-EXISTING-42',
+        'invoice_date' => $this->today,
+        'post_immediately' => true,
+        'amount_paid_today' => 4500,
+        'payment_method_today' => 'cash',
+    ], [
+        ['line_type' => 'product', 'description' => 'Rayban frame + lens', 'quantity' => 1, 'unit_price' => 4500, 'discount_type' => 'none'],
+    ], $user->id);
+
+    $invoice->refresh();
+    expect($invoice->optical_order_id)->toBe($existingOrderId)
+        ->and($invoice->optical_sync_status)->toBe('synced')
+        ->and(DB::connection('optical')->table('orders')->count())->toBe(1)
+        ->and(DB::connection('optical')->table('orders')->where('id', $existingOrderId)->value('si'))->toBe('SI-LINK-42')
+        ->and(DB::connection('optical')->table('orders')->where('id', $existingOrderId)->value('payment_status'))->toBe('paid')
+        ->and(DB::connection('optical')->table('frames')->whereNull('is_sold')->count())->toBe(0)
+        ->and(DB::connection('optical')->table('lens')->whereNull('is_sold')->count())->toBe(0);
+});
+
+test('Order-to-Invoice Ready-to-Bill queue scopes unbilled optical-new orders by company (A. Jamora, AL Jamora, JAM Opticus wholesale), blocks cross-company billing, prefills, writes back SI, and removes billed orders', function () {
+    config(['accounting.approve_source_documents' => false, 'accounting.auto_post_source_documents' => true, 'optical.write_back_invoices' => true]);
+
+    $jam = Entity::create(['code' => 'JAM_OPTICUS', 'name' => 'JAM Opticus', 'is_active' => true, 'settings' => ['optical_map' => 'wholesale']]);
+    $ajam = Entity::create(['code' => 'A_JAMORA', 'name' => 'A. Jamora Optical', 'is_active' => true, 'settings' => ['optical_map' => 'A.JAMORA']]);
+    $aljam = Entity::create(['code' => 'AL_JAMORA', 'name' => 'AL Jamora Optical', 'is_active' => true, 'settings' => ['optical_map' => 'A.L. Jamora']]);
+    $this->seed(AccountingSetupSeeder::class);
+
+    foreach (['billing.view', 'billing.manage', 'billing.collect'] as $perm) {
+        \Spatie\Permission\Models\Permission::findOrCreate($perm, 'web');
+    }
+    $user = User::factory()->create();
+    $user->givePermissionTo(['billing.view', 'billing.manage', 'billing.collect']);
+    $user->entities()->attach($ajam->id, ['is_default' => true]);
+    $user->entities()->attach($jam->id, ['is_default' => false]);
+    $user->entities()->attach($aljam->id, ['is_default' => false]);
+    $this->actingAs($user);
+
+    // 3 orders across the 3 companies:
+    $ajamOrder1 = posOrder(['ts_no' => '26-11-90001', 'branch' => 'A.JAMORA', 'is_wholesale_order' => false, 'si' => null, 'completed' => null, 'amount_paid' => 0, 'payment_status' => 'unpaid']);
+    $ajamOrder2 = posOrder(['ts_no' => '26-11-90002', 'branch' => 'A.JAMORA', 'is_wholesale_order' => false, 'si' => null, 'completed' => null, 'amount_paid' => 0, 'payment_status' => 'unpaid']);
+    $aljamOrder = posOrder(['ts_no' => '26-11-90003', 'branch' => 'A.L. Jamora', 'is_wholesale_order' => false, 'si' => null, 'completed' => null, 'amount_paid' => 0, 'payment_status' => 'unpaid']);
+    $wholesaleOrder = posOrder(['ts_no' => '26-11-90004', 'branch' => 'A.JAMORA', 'is_wholesale_order' => true, 'si' => null, 'completed' => null, 'amount_paid' => 0, 'payment_status' => 'unpaid']);
+
+    // 1. A. Jamora Optical sees ONLY retail A.JAMORA orders (not AL Jamora, not wholesale)
+    $this->post('/entities/switch', ['entity_id' => $ajam->id]);
+    $ajamQueue = $this->get('/billing/invoices?tab=queue')->assertOk()->original->getData()['page']['props'];
+    expect($ajamQueue['opticalConnected'])->toBeTrue()
+        ->and($ajamQueue['opticalQueueTotal'])->toBe(2)
+        ->and($ajamQueue['opticalQueueScopeLabel'])->toBe('A.JAMORA retail POS orders')
+        ->and(collect($ajamQueue['opticalQueue'])->pluck('ts_no')->sort()->values()->all())->toBe(['26-11-90001', '26-11-90002']);
+
+    // 2. AL Jamora Optical sees ONLY retail A.L. Jamora orders
+    $this->post('/entities/switch', ['entity_id' => $aljam->id]);
+    $aljamQueue = $this->get('/billing/invoices?tab=queue')->assertOk()->original->getData()['page']['props'];
+    expect($aljamQueue['opticalQueueTotal'])->toBe(1)
+        ->and(collect($aljamQueue['opticalQueue'])->pluck('ts_no')->all())->toBe(['26-11-90003']);
+
+    // 3. JAM Opticus sees ONLY wholesale orders (even when branch = A.JAMORA)
+    $this->post('/entities/switch', ['entity_id' => $jam->id]);
+    $jamQueue = $this->get('/billing/invoices?tab=queue')->assertOk()->original->getData()['page']['props'];
+    expect($jamQueue['opticalQueueTotal'])->toBe(1)
+        ->and($jamQueue['opticalQueueScopeLabel'])->toBe('Wholesale POS orders')
+        ->and(collect($jamQueue['opticalQueue'])->pluck('ts_no')->all())->toBe(['26-11-90004']);
+
+    // 4. Attempting to bill an A.JAMORA retail order while switched to JAM Opticus redirects cleanly with guidance
+    $this->get("/billing/invoices/create?optical_order_id={$ajamOrder1}")
+        ->assertRedirect(route('billing.invoices.index', ['tab' => 'queue']));
+
+    // 5. Switch to A. Jamora Optical, prefill ajamOrder1, post it, and verify SI write-back + queue removal
+    $this->post('/entities/switch', ['entity_id' => $ajam->id]);
+    app(EntityContext::class)->set($ajam);
+    $createProps = $this->get("/billing/invoices/create?optical_order_id={$ajamOrder1}")->assertOk()->original->getData()['page']['props'];
+    $prefill = $createProps['prefillOrder'];
+    expect($prefill)->not->toBeNull()
+        ->and($prefill['id'])->toBe($ajamOrder1)
+        ->and($prefill['ts_no'])->toBe('26-11-90001')
+        ->and($prefill['partner_id'])->not->toBeNull()
+        ->and($prefill['lines'])->toHaveCount(3)
+        ->and($prefill['lines'][0]['unit_cost'])->toBe('450.00')
+        ->and($prefill['lines'][0]['optical_item_ref'])->toBe('opt:frame:RB-1')
+        ->and($prefill['lines'][2]['line_type'])->toBe('eye_exam');
+
+    $branch = \App\Models\CostCenter::where('code', 'MAIN')->firstOrFail();
+    $this->post('/billing/invoices', [
+        'optical_order_id' => $ajamOrder1,
+        'cost_center_id' => $branch->id,
+        'partner_id' => $prefill['partner_id'],
+        'invoice_no' => 'SI-AJAM-90001',
+        'bir_si_or_no' => 'SI-AJAM-90001',
+        'job_slip_no' => '26-11-90001',
+        'invoice_date' => $this->today,
+        'pricing_type' => 'retail',
+        'post_immediately' => true,
+        'amount_paid_today' => 4500,
+        'payment_method_today' => 'cash',
+        'lines' => $prefill['lines'],
+    ])->assertRedirect();
+
+    $billedInvoice = Invoice::query()->where('invoice_no', 'SI-AJAM-90001')->firstOrFail();
+    expect($billedInvoice->optical_order_id)->toBe($ajamOrder1)
+        ->and($billedInvoice->optical_sync_status)->toBe('synced')
+        ->and(DB::connection('optical')->table('orders')->where('id', $ajamOrder1)->value('si'))->toBe('SI-AJAM-90001')
+        ->and(DB::connection('optical')->table('order_sales_invoices')->where('order_id', $ajamOrder1)->where('entity_code', 'A_JAMORA')->value('si_no'))->toBe('SI-AJAM-90001');
+
+    // 6. Opening create for ajamOrder1 again redirects to the existing invoice, and A. Jamora's queue now has only ajamOrder2
+    $this->get("/billing/invoices/create?optical_order_id={$ajamOrder1}")
+        ->assertRedirect(route('billing.invoices.show', $billedInvoice));
+
+    $afterQueue = $this->get('/billing/invoices?tab=queue')->original->getData()['page']['props'];
+    expect($afterQueue['opticalQueueTotal'])->toBe(1)
+        ->and(collect($afterQueue['opticalQueue'])->pluck('ts_no')->all())->toBe(['26-11-90002']);
 });

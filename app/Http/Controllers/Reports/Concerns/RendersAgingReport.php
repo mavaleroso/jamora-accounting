@@ -24,24 +24,29 @@ trait RendersAgingReport
     public function index(Request $request): Response
     {
         $asOf = $this->asOf($request);
+        $costCenterId = $request->integer('cost_center_id') ?: null;
 
         return Inertia::render('reports/aging/page', [
             'type' => $this->agingType(),
-            'report' => app(AgingReportService::class)->build($this->agingType(), $asOf),
+            'report' => app(AgingReportService::class)->build($this->agingType(), $asOf, $costCenterId),
+            'costCenters' => \App\Models\CostCenter::query()->where('is_active', true)->orderBy('code')->get(['id', 'code', 'name']),
             'entityName' => app(EntityContext::class)->current()?->name,
         ]);
     }
 
     public function data(Request $request): JsonResponse
     {
-        return response()->json(app(AgingReportService::class)->build($this->agingType(), $this->asOf($request)));
+        $costCenterId = $request->integer('cost_center_id') ?: null;
+
+        return response()->json(app(AgingReportService::class)->build($this->agingType(), $this->asOf($request), $costCenterId));
     }
 
     public function export(Request $request): BinaryFileResponse
     {
         $asOf = $this->asOf($request);
+        $costCenterId = $request->integer('cost_center_id') ?: null;
         $view = $request->get('view') === 'detail' ? 'detail' : 'summary';
-        $report = app(AgingReportService::class)->build($this->agingType(), $asOf);
+        $report = app(AgingReportService::class)->build($this->agingType(), $asOf, $costCenterId);
         $party = $this->agingType() === 'ar' ? 'Customer' : 'Supplier';
         $title = $this->agingType() === 'ar' ? 'Accounts Receivable Aging' : 'Accounts Payable Aging';
         $bucketHeads = ['Current', '1–30', '31–60', '61–90', 'Over 90'];

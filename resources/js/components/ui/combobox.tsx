@@ -13,25 +13,25 @@ import {
     PopoverTrigger,
 } from './popover';
 
-export type ComboboxOption = { id: number; name: string };
+export type ComboboxOption<T extends number | string = number> = { id: T; name: string };
 
-type ComboboxProps = {
-    options: ComboboxOption[];
-    value: number | '';
-    onValueChange: (value: number | '') => void;
+type ComboboxProps<T extends number | string = number> = {
+    options: ComboboxOption<T>[];
+    value: T | '';
+    onValueChange: (value: T | '') => void;
     placeholder?: string;
     disabled?: boolean;
     'aria-invalid'?: boolean;
     className?: string;
     /** Optional: get display label for value (default: options.find(o => o.id === value)?.name) */
-    getOptionLabel?: (option: ComboboxOption) => string;
+    getOptionLabel?: (option: ComboboxOption<T>) => string;
 };
 
-function defaultGetOptionLabel(option: ComboboxOption) {
+function defaultGetOptionLabel<T extends number | string>(option: ComboboxOption<T>) {
     return option.name ?? `Category ${option.id}`;
 }
 
-export function Combobox({
+export function Combobox<T extends number | string = number>({
     options,
     value,
     onValueChange,
@@ -40,7 +40,7 @@ export function Combobox({
     'aria-invalid': ariaInvalid,
     className,
     getOptionLabel = defaultGetOptionLabel,
-}: ComboboxProps) {
+}: ComboboxProps<T>) {
     const [open, setOpen] = React.useState(false);
     const [search, setSearch] = React.useState('');
     const listRef = React.useRef<HTMLDivElement>(null);
@@ -55,7 +55,7 @@ export function Combobox({
             ? options
             : options.filter((o) => (o.name ?? '').toLowerCase().includes(searchLower));
 
-    const handleSelect = (option: ComboboxOption) => {
+    const handleSelect = (option: ComboboxOption<T>) => {
         onValueChange(option.id);
         setSearch('');
         setOpen(false);
@@ -78,7 +78,7 @@ export function Combobox({
                     aria-invalid={ariaInvalid}
                     disabled={disabled}
                     className={cn(
-                        'border-input data-placeholder:text-muted-foreground h-9 w-full justify-between font-normal shadow-xs',
+                        'border-input data-placeholder:text-muted-foreground h-9 w-full min-w-0 justify-between overflow-hidden font-normal shadow-xs',
                         !displayLabel && 'text-muted-foreground',
                         className
                     )}
@@ -118,7 +118,7 @@ export function Combobox({
                                     role="option"
                                     aria-selected={value === option.id}
                                     className={cn(
-                                        'relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent hover:text-accent-foreground',
+                                        'relative flex w-full cursor-default select-none items-center rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent hover:text-accent-foreground',
                                         value === option.id && 'bg-accent'
                                     )}
                                     onMouseDown={(e) => e.preventDefault()}

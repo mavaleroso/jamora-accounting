@@ -75,13 +75,13 @@ class PermissionCatalog
         'integration.optical.rules-manage' => ['Manage posting rules', 'Edit how optical documents map to accounts.'],
 
         'roster.view' => ['View rosters', 'See the weekly roster (staff without roster management see only their own schedule).'],
-        'roster.manage' => ['Manage rosters', 'Set and publish shifts and rest days for the week, and copy last week’s roster.'],
+        'roster.manage' => ['Manage rosters', 'Set and publish shifts and rest days for the week, and copy last week’s roster. Owner only by default.'],
         'attendance.view' => ['View attendance', 'See time records and the live board (staff see only their own).'],
         'attendance.punch' => ['Clock in / out', 'Record own attendance punches and accomplishments.'],
         'attendance.manage' => [
             'Manage time records',
-            'Correct punches, approve and reopen daily time records, run the daily close and set the branch geofence. '
-            .'See everyone’s requests read only; deciding on them needs "Approve employee requests".',
+            'Add and correct time records, approve and reopen daily timesheets, run the daily close and set the branch geofence. '
+            .'Owner only by default.',
         ],
         'leave.view' => ['View leave', 'See leave balances and leave requests.'],
         'leave.file' => ['File own requests', 'File and cancel one’s own leave, overtime, time correction and official business requests.'],
@@ -99,7 +99,7 @@ class PermissionCatalog
         'payroll.manage' => ['Manage payroll setup', 'Pay periods, adjustments and benefit programs.'],
         'payroll.run' => ['Run payroll', 'Compute, approve, post and release payroll.'],
         'payroll.shared-programs.manage' => ['Manage shared benefit programs', 'Edit or archive benefit programs shared by every branch.'],
-        'evaluations.manage' => ['Manage performance reviews', 'Write employees’ performance reviews and share them for acknowledgement.'],
+        'evaluations.manage' => ['Manage performance reviews', 'Write employees’ performance reviews and share them for acknowledgement. Owner only by default.'],
         'portal.view' => ['Employee portal', 'Open own payslips, leave, attendance and shared performance reviews.'],
 
         'compliance.view' => ['View compliance calendar', 'See filings, due dates and proof of filing.'],
@@ -110,8 +110,8 @@ class PermissionCatalog
         'libraries.journals.manage' => ['Journal types', 'Maintain journal books.'],
         'libraries.cost-centers.manage' => ['Cost centers', 'Maintain cost centers.'],
         'libraries.tax-codes.manage' => ['Tax codes', 'Maintain VAT and withholding codes.'],
-        'libraries.employees.manage' => ['Employee directory', 'Maintain employee records.'],
-        'libraries.shifts.manage' => ['Shifts', 'Maintain the shift library: hours, unpaid break, grace period and the company default.'],
+        'libraries.employees.manage' => ['Employee directory', 'Add and edit employee records. Owner only by default.'],
+        'libraries.shifts.manage' => ['Shifts', 'Maintain the shift library: hours, unpaid break, grace period and the company default. Owner only by default.'],
         'libraries.partners.manage' => ['Partners', 'Maintain customers and patients.'],
         'libraries.vendors.manage' => ['Vendors', 'Maintain suppliers.'],
 
@@ -177,7 +177,7 @@ class PermissionCatalog
     {
         return match (RoleEnum::tryFrom($role)) {
             RoleEnum::Admin => 'Executive / owner: full access. Approves and releases payroll, verifies filings, closes periods and manages users.',
-            RoleEnum::Accountant => 'Runs finance and admin day to day: books, billing, payables, banks, payroll prep, attendance, leave and filings. Sign-offs go to the owner.',
+            RoleEnum::Accountant => 'Runs finance day to day: books, billing, payables, banks, payroll prep and filings. Sign-offs and HR management go to the owner.',
             RoleEnum::AccountingRetainer => 'Outsourced reviewer: sees the books, reports, payroll and audit trail; drafts adjusting entries for the owner to approve and verifies filings.',
             RoleEnum::Employee => 'Self-service: own attendance, leave filings and payslips.',
             null => null,

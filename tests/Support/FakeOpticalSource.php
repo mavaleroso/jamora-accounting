@@ -117,6 +117,56 @@ class FakeOpticalSource implements ArrayAccess, OpticalSource
         return $this->down ? null : ($this->passwords[$opticalUserId] ?? null) === $password;
     }
 
+    public function catalogItems(): array
+    {
+        $this->failWhenDown();
+
+        return array_values($this->records['catalog'] ?? []);
+    }
+
+    public function findOrderBySlip(string $slipNo): ?array
+    {
+        $this->failWhenDown();
+
+        foreach ($this->records['orders'] ?? [] as $order) {
+            if (($order['ts_no'] ?? null) === $slipNo) {
+                return $order;
+            }
+        }
+
+        return null;
+    }
+
+    public function unbilledOrders(array $filters = []): array
+    {
+        $this->failWhenDown();
+
+        $excludeIds = array_map('intval', (array) ($filters['exclude_ids'] ?? []));
+        $excludeSlips = array_map('strval', (array) ($filters['exclude_slips'] ?? []));
+        $entityCode = trim((string) ($filters['entity_code'] ?? ''));
+        $orders = array_values(array_filter(
+            $this->records['orders'] ?? [],
+            function (array $o) use ($excludeIds, $excludeSlips, $entityCode): bool {
+                if (! empty($o['deleted_at'])) {
+                    return false;
+                }
+                if (in_array((int) ($o['id'] ?? 0), $excludeIds, true)) {
+                    return false;
+                }
+                if (in_array((string) ($o['ts_no'] ?? ''), $excludeSlips, true)) {
+                    return false;
+                }
+                if ($entityCode !== '' && ! empty($o['accounting_entity_code']) && $o['accounting_entity_code'] !== $entityCode) {
+                    return false;
+                }
+
+                return true;
+            }
+        ));
+
+        return ['orders' => $orders, 'total' => count($orders)];
+    }
+
     public function offsetExists(mixed $offset): bool
     {
         return isset($this->records[$offset]);

@@ -18,7 +18,11 @@ beforeEach(function () {
     }
     $this->seed(AccountingSetupSeeder::class);
     app(EntityContext::class)->clear();
-    config(['optical.start_date' => null]);
+    config([
+        'optical.start_date' => null,
+        'optical.sync_sales' => true,
+        'optical.sync_deposits' => true,
+    ]);
 
     $today = now('Asia/Manila')->toDateString();
     $order = [

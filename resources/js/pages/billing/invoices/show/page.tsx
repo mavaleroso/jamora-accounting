@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableShell } from '@/components/ui/table-shell';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -29,37 +30,64 @@ type Line = {
     description: string;
     quantity: string;
     unit_price: string;
+    discount_type?: string;
+    discount_reason?: string | null;
+    vat_code?: string;
     discount_amount: string;
     amount: string;
     notes: string | null;
+};
+type ReceivableShare = {
+    id: number;
+    partner_id: number;
+    role: 'patient' | 'payer';
+    amount_billed: string;
+    amount_paid: string;
+    balance_due: string;
+    status: string;
+    partner?: { id: number; code: string; name: string; type: string } | null;
 };
 type Payment = {
     id: number;
     paid_date: string;
     amount: string;
+    tax_withheld?: string;
+    amount_applied?: string;
     payment_method: string;
     reference: string | null;
+    partner?: { id: number; code: string; name: string } | null;
+    collection_receipt?: { id: number; receipt_no: string; tax_withheld: string; bir_2307_received: boolean } | null;
     bank_account?: { id: number; code: string; name: string } | null;
 };
 type Invoice = {
     id: number;
     invoice_no: string;
     bir_si_or_no: string | null;
+    job_slip_no?: string | null;
     invoice_date: string;
     due_date: string | null;
     pricing_type: string;
     status: string;
     is_senior_pwd: boolean;
     is_vat_exempt: boolean;
+    senior_pwd_name?: string | null;
+    senior_pwd_id_no?: string | null;
     subtotal: string;
+    vatable_sales?: string;
+    vat_exempt_sales?: string;
     discount_amount: string;
     vat_amount: string;
     total_amount: string;
     amount_paid: string;
     balance_due: string;
+    optical_order_id?: number | null;
+    optical_sync_status?: 'synced' | 'partial' | 'failed' | null;
+    optical_sync_note?: string | null;
     notes: string | null;
+    cost_center?: { id: number; code: string; name: string } | null;
     partner: { id: number; code: string; name: string; type: string; tin?: string | null; address?: string | null };
     lines: Line[];
+    receivables?: ReceivableShare[];
     payments: Payment[];
     journal_entry?: { id: number; entry_no: string; status: string } | null;
 };
@@ -69,6 +97,7 @@ type BankAccount = { id: number; code: string; name: string; bank_name: string }
 type Props = { invoice: Invoice; openDeposits: Deposit[]; bankAccounts: BankAccount[]; paymentMethods: string[] };
 
 const lineTypeLabel: Record<string, string> = { product: 'Product', service: 'Service', edging: 'Edging', repair: 'Repair', eye_exam: 'Eye exam' };
+const discountTypeLabel: Record<string, string> = { none: 'None', regular: 'Regular', senior_pwd: 'Senior/PWD', no_charge: 'No charge' };
 
 export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, paymentMethods }: Props) {
     const { auth } = usePage<{ auth: Auth }>().props;
@@ -84,28 +113,53 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
     const late = isOpen ? daysPastDue(invoice.due_date) : 0;
     const balance = Number(invoice.balance_due);
     const grossLines = invoice.lines.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0);
+    const receivables = invoice.receivables ?? [];
 
     return (
         <AppLayout
             breadcrumbs={
                 [
-                    { title: 'Invoices & Billing', href: '/billing/invoices' },
-                    { title: invoice.invoice_no, href: `/billing/invoices/${invoice.id}` },
+                    { title: 'Sales Invoices', href: '/billing/invoices' },
+                    { title: invoice.bir_si_or_no || invoice.invoice_no, href: `/billing/invoices/${invoice.id}` },
                 ] satisfies BreadcrumbItem[]
             }
         >
-            <Head title={`Invoice ${invoice.invoice_no}`} />
+            <Head title={`Invoice ${invoice.bir_si_or_no || invoice.invoice_no}`} />
             <PageBody>
                 <PageHeader
-                    title={invoice.invoice_no}
+                    title={invoice.bir_si_or_no || invoice.invoice_no}
                     description={
                         <span className="flex flex-wrap items-center gap-2">
                             <StatusBadge status={late > 0 ? 'overdue' : invoice.status} />
                             <span>{invoice.partner.name}</span>
+                            {invoice.cost_center && (
+                                <>
+                                    <span>·</span>
+                                    <span>{invoice.cost_center.name}</span>
+                                </>
+                            )}
                             <span>·</span>
                             <span className="capitalize">{invoice.pricing_type}</span>
                             {invoice.is_senior_pwd && <Badge variant="outline">Senior/PWD</Badge>}
                             {invoice.is_vat_exempt && !invoice.is_senior_pwd && <Badge variant="outline">VAT-exempt</Badge>}
+                            {invoice.optical_sync_status && (
+                                <Badge
+                                    variant={
+                                        invoice.optical_sync_status === 'synced'
+                                            ? 'secondary'
+                                            : invoice.optical_sync_status === 'partial'
+                                              ? 'outline'
+                                              : 'destructive'
+                                    }
+                                    title={invoice.optical_sync_note ?? undefined}
+                                >
+                                    {invoice.optical_sync_status === 'synced'
+                                        ? `Optical Order #${invoice.optical_order_id}`
+                                        : invoice.optical_sync_status === 'partial'
+                                          ? `Optical Order #${invoice.optical_order_id} (Partial stock)`
+                                          : 'Optical Sync Failed'}
+                                </Badge>
+                            )}
                         </span>
                     }
                     actions={
@@ -131,26 +185,34 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                             {isOpen && canCollect && (
                                 <Button onClick={() => setPayOpen(true)}>
                                     <BanknoteIcon className="size-4" />
-                                    Record payment
+                                    Receive payment
                                 </Button>
                             )}
                         </>
                     }
                 />
 
-                <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+                <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
                     <div className="flex min-w-0 flex-col gap-5">
                         <Card>
                             <CardContent className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-                                <Field label="Bill to" value={invoice.partner.name} hint={invoice.partner.code} />
-                                <Field label="BIR SI / OR no." value={invoice.bir_si_or_no || '—'} mono />
-                                <Field label="Invoice date" value={formatDate(invoice.invoice_date)} />
+                                <Field label="Patient / Customer" value={invoice.partner.name} hint={invoice.partner.code} />
+                                <Field label="Sales invoice no." value={invoice.bir_si_or_no || invoice.invoice_no} mono />
+                                <Field label="Branch / Job slip" value={invoice.cost_center?.name || '—'} hint={invoice.job_slip_no ? `Slip #${invoice.job_slip_no}` : undefined} />
                                 <Field
-                                    label="Due date"
-                                    value={formatDate(invoice.due_date)}
+                                    label="Release date"
+                                    value={formatDate(invoice.invoice_date)}
                                     hint={late > 0 ? `${late} days overdue` : undefined}
                                     hintClass="text-red-600 dark:text-red-400 font-medium"
                                 />
+                                {(invoice.senior_pwd_name || invoice.senior_pwd_id_no) && (
+                                    <Field
+                                        label="Senior / PWD ID"
+                                        value={invoice.senior_pwd_id_no || '—'}
+                                        hint={invoice.senior_pwd_name || undefined}
+                                        mono
+                                    />
+                                )}
                             </CardContent>
                         </Card>
 
@@ -159,11 +221,12 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                                 <TableHeader>
                                     <TableRow>
                                         <TableHead className="w-10">#</TableHead>
-                                        <TableHead>Description</TableHead>
+                                        <TableHead>Item / Service</TableHead>
+                                        <TableHead>Discount & VAT</TableHead>
                                         <TableHead className="text-right">Qty</TableHead>
-                                        <TableHead className="text-right">Unit price</TableHead>
+                                        <TableHead className="text-right">Tag price</TableHead>
                                         <TableHead className="text-right">Discount</TableHead>
-                                        <TableHead className="text-right">Amount</TableHead>
+                                        <TableHead className="text-right">Line total</TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
@@ -179,7 +242,20 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                                                         </Badge>
                                                     )}
                                                 </div>
+                                                {l.discount_reason && (
+                                                    <p className="text-muted-foreground mt-0.5 text-xs">Reason: {l.discount_reason}</p>
+                                                )}
                                                 {l.notes && <p className="text-muted-foreground mt-1 text-xs whitespace-pre-line">{l.notes}</p>}
+                                            </TableCell>
+                                            <TableCell className="align-top text-xs">
+                                                <div className="flex flex-wrap gap-1">
+                                                    <Badge variant="outline" className="text-[10px]">
+                                                        {discountTypeLabel[l.discount_type || 'none'] ?? l.discount_type}
+                                                    </Badge>
+                                                    <Badge variant="secondary" className="text-[10px]">
+                                                        {l.vat_code === 'vat_exempt' ? 'VAT-exempt' : 'VATable'}
+                                                    </Badge>
+                                                </div>
                                             </TableCell>
                                             <TableCell className="text-right align-top tabular-nums">{Number(l.quantity).toLocaleString()}</TableCell>
                                             <TableCell className="text-right align-top font-mono tabular-nums">
@@ -194,8 +270,8 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                                 </TableBody>
                                 <TableFooter>
                                     <TableRow>
-                                        <TableCell colSpan={5} className="text-right">
-                                            Gross amount
+                                        <TableCell colSpan={6} className="text-right">
+                                            Gross tag amount
                                         </TableCell>
                                         <TableCell className="text-right font-mono tabular-nums">{formatAmount(grossLines)}</TableCell>
                                     </TableRow>
@@ -203,10 +279,49 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                             </Table>
                         </TableShell>
 
+                        {receivables.length > 0 && (
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle className="text-base">Who pays (Receivable shares)</CardTitle>
+                                    <CardDescription>
+                                        Split between the patient and any third-party payer (e.g. PhilHealth YAKAP, corporate charge account).
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent>
+                                    <Table>
+                                        <TableHeader>
+                                            <TableRow>
+                                                <TableHead>Debtor</TableHead>
+                                                <TableHead>Role</TableHead>
+                                                <TableHead className="text-right">Billed share</TableHead>
+                                                <TableHead className="text-right">Paid / Applied</TableHead>
+                                                <TableHead className="text-right">Balance due</TableHead>
+                                                <TableHead>Status</TableHead>
+                                            </TableRow>
+                                        </TableHeader>
+                                        <TableBody>
+                                            {receivables.map((r) => (
+                                                <TableRow key={r.id}>
+                                                    <TableCell className="font-medium">{r.partner?.name ?? '—'}</TableCell>
+                                                    <TableCell className="capitalize">{r.role}</TableCell>
+                                                    <TableCell className="text-right font-mono tabular-nums">{formatAmount(r.amount_billed)}</TableCell>
+                                                    <TableCell className="text-right font-mono tabular-nums">{formatAmount(r.amount_paid)}</TableCell>
+                                                    <TableCell className="text-right font-mono font-medium tabular-nums">{formatAmount(r.balance_due)}</TableCell>
+                                                    <TableCell>
+                                                        <StatusBadge status={r.status} />
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </TableBody>
+                                    </Table>
+                                </CardContent>
+                            </Card>
+                        )}
+
                         <Card>
                             <CardHeader>
-                                <CardTitle className="text-base">Payment history</CardTitle>
-                                <CardDescription>Collections and applied deposits, oldest first.</CardDescription>
+                                <CardTitle className="text-base">Collection receipts & payments</CardTitle>
+                                <CardDescription>Payments received on release or collected later against this invoice.</CardDescription>
                             </CardHeader>
                             <CardContent>
                                 {invoice.payments.length === 0 ? (
@@ -216,19 +331,26 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                                         <TableHeader>
                                             <TableRow>
                                                 <TableHead>Date</TableHead>
-                                                <TableHead>Method</TableHead>
-                                                <TableHead>Reference</TableHead>
-                                                <TableHead>Deposited to</TableHead>
-                                                <TableHead className="text-right">Amount</TableHead>
+                                                <TableHead>Received from</TableHead>
+                                                <TableHead>Mode</TableHead>
+                                                <TableHead>Receipt / Ref</TableHead>
+                                                <TableHead className="text-right">Tax withheld (2307)</TableHead>
+                                                <TableHead className="text-right">Amount applied</TableHead>
                                             </TableRow>
                                         </TableHeader>
                                         <TableBody>
                                             {invoice.payments.map((p) => (
                                                 <TableRow key={p.id}>
                                                     <TableCell>{formatDate(p.paid_date)}</TableCell>
+                                                    <TableCell>{p.partner?.name ?? invoice.partner.name}</TableCell>
                                                     <TableCell>{paymentMethodLabels[p.payment_method] ?? p.payment_method}</TableCell>
-                                                    <TableCell className="font-mono text-xs">{p.reference || '—'}</TableCell>
-                                                    <TableCell>{p.bank_account ? `${p.bank_account.code} · ${p.bank_account.name}` : '—'}</TableCell>
+                                                    <TableCell className="font-mono text-xs">
+                                                        {p.collection_receipt ? `${p.collection_receipt.receipt_no} · ` : ''}
+                                                        {p.reference || '—'}
+                                                    </TableCell>
+                                                    <TableCell className="text-right font-mono tabular-nums">
+                                                        {Number(p.tax_withheld || 0) > 0 ? formatAmount(p.tax_withheld) : '—'}
+                                                    </TableCell>
                                                     <TableCell className="text-right font-mono tabular-nums">{formatAmount(p.amount)}</TableCell>
                                                 </TableRow>
                                             ))}
@@ -241,7 +363,7 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                         {invoice.notes && (
                             <Card>
                                 <CardHeader>
-                                    <CardTitle className="text-base">Notes</CardTitle>
+                                    <CardTitle className="text-base">Remarks</CardTitle>
                                 </CardHeader>
                                 <CardContent className="text-sm whitespace-pre-line">{invoice.notes}</CardContent>
                             </Card>
@@ -254,16 +376,16 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                                 <CardTitle className="text-base">Totals</CardTitle>
                             </CardHeader>
                             <CardContent className="flex flex-col gap-2 text-sm">
-                                <Row label="Sales (net of VAT)" value={invoice.subtotal} />
+                                <Row label="Gross sales (net of VAT)" value={invoice.subtotal} />
                                 {Number(invoice.discount_amount) > 0 && (
                                     <Row
-                                        label={invoice.is_senior_pwd ? 'Discounts incl. Senior/PWD' : 'Discounts'}
+                                        label={invoice.is_senior_pwd ? 'Discounts incl. Senior/PWD' : 'Sales discounts'}
                                         value={-Number(invoice.discount_amount)}
                                     />
                                 )}
                                 <Row label="Output VAT" value={invoice.vat_amount} muted />
                                 <Separator className="my-1" />
-                                <Row label="Invoice total" value={invoice.total_amount} strong />
+                                <Row label="Total due" value={invoice.total_amount} strong />
                                 <Row label="Paid / applied" value={-Number(invoice.amount_paid)} muted />
                                 <Separator className="my-1" />
                                 <div className="flex items-baseline justify-between">
@@ -312,7 +434,7 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                 open={confirmOpen}
                 onOpenChange={setConfirmOpen}
                 title="Confirm this invoice?"
-                description={`This posts ${formatPhpCurrency(Number(invoice.total_amount))} to accounts receivable and the sales journal. Confirmed invoices can no longer be edited.`}
+                description={`This posts ${formatPhpCurrency(Number(invoice.total_amount))} to accounts receivable and the sales journal.`}
                 confirmLabel="Confirm invoice"
                 onConfirm={() =>
                     router.post(`/billing/invoices/${invoice.id}/confirm`, {}, { preserveScroll: true, onFinish: () => setConfirmOpen(false) })
@@ -363,27 +485,55 @@ function PaymentDialog({
     bankAccounts: BankAccount[];
     methods: string[];
 }) {
+    const openShares = (invoice.receivables ?? []).filter((r) => Number(r.balance_due) > 0);
+    const defaultShare = openShares[0];
+
     const form = useForm({
+        invoice_receivable_id: defaultShare ? String(defaultShare.id) : '',
+        partner_id: defaultShare ? String(defaultShare.partner_id) : String(invoice.partner.id),
         paid_date: todayIso(),
-        amount: Number(invoice.balance_due).toFixed(2),
+        amount: defaultShare ? Number(defaultShare.balance_due).toFixed(2) : Number(invoice.balance_due).toFixed(2),
+        tax_withheld: '0.00',
+        bir_2307_received: false,
         payment_method: 'cash',
         reference: '',
+        cheque_bank: '',
+        cheque_date: todayIso(),
         bank_account_id: '',
     });
     const { data, setData, errors, processing } = form;
-    const needsBank = ['check', 'bank_transfer'].includes(data.payment_method);
+    const needsBank = data.payment_method === 'bank_transfer';
     const needsRef = data.payment_method !== 'cash';
+    const isCheque = ['cheque', 'pdc'].includes(data.payment_method);
+    const totalApplied = Number(data.amount || 0) + Number(data.tax_withheld || 0);
     const confirm = useConfirm();
+
+    const selectShare = (shareId: string) => {
+        const share = openShares.find((r) => String(r.id) === shareId);
+        if (!share) return;
+        setData((p) => ({
+            ...p,
+            invoice_receivable_id: shareId,
+            partner_id: String(share.partner_id),
+            amount: Number(share.balance_due).toFixed(2),
+            tax_withheld: '0.00',
+        }));
+    };
 
     const submit = async (e: React.FormEvent) => {
         e.preventDefault();
         const ok = await confirm({
-            title: 'Record this collection?',
-            description: `${formatPhpCurrency(Number(data.amount) || 0)} will be posted as received against invoice ${invoice.invoice_no}. Posted receipts cannot be edited.`,
+            title: 'Record this collection receipt?',
+            description: `${formatPhpCurrency(totalApplied)} (${formatPhpCurrency(Number(data.amount || 0))} received + ${formatPhpCurrency(Number(data.tax_withheld || 0))} tax withheld) will be applied to invoice ${invoice.bir_si_or_no || invoice.invoice_no}.`,
             confirmLabel: 'Record collection',
         });
         if (!ok) return;
-        form.transform((d) => ({ ...d, bank_account_id: needsBank ? d.bank_account_id : null }));
+        form.transform((d) => ({
+            ...d,
+            invoice_receivable_id: d.invoice_receivable_id ? Number(d.invoice_receivable_id) : null,
+            partner_id: d.partner_id ? Number(d.partner_id) : null,
+            bank_account_id: needsBank && d.bank_account_id ? Number(d.bank_account_id) : null,
+        }));
         form.post(`/billing/invoices/${invoice.id}/collect`, {
             preserveScroll: true,
             onSuccess: () => {
@@ -398,19 +548,38 @@ function PaymentDialog({
             <DialogContent className="sm:max-w-lg">
                 <form onSubmit={submit} className="grid gap-4">
                     <DialogHeader>
-                        <DialogTitle>Record payment</DialogTitle>
+                        <DialogTitle>Receive payment (Collection Receipt)</DialogTitle>
                         <DialogDescription>
-                            {invoice.invoice_no} · balance {formatPhpCurrency(Number(invoice.balance_due))}
+                            {invoice.bir_si_or_no || invoice.invoice_no} · open balance {formatPhpCurrency(Number(invoice.balance_due))}
                         </DialogDescription>
                     </DialogHeader>
+
+                    {openShares.length > 1 && (
+                        <div className="grid gap-1.5">
+                            <Label>Received from (Debtor share)</Label>
+                            <Select value={data.invoice_receivable_id} onValueChange={selectShare}>
+                                <SelectTrigger>
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {openShares.map((s) => (
+                                        <SelectItem key={s.id} value={String(s.id)}>
+                                            {s.partner?.name} ({s.role}) — Balance ₱{formatAmount(s.balance_due)}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
+
                     <div className="grid gap-1.5">
-                        <Label>Payment method</Label>
+                        <Label>Payment mode</Label>
                         <ToggleGroup
                             type="single"
                             variant="outline"
                             value={data.payment_method}
                             onValueChange={(v) => v && setData('payment_method', v)}
-                            className="w-full"
+                            className="flex flex-wrap"
                         >
                             {methods.map((m) => (
                                 <ToggleGroupItem key={m} value={m} className="flex-1 text-xs">
@@ -419,37 +588,58 @@ function PaymentDialog({
                             ))}
                         </ToggleGroup>
                     </div>
-                    <div className="grid gap-4 sm:grid-cols-2">
+
+                    <div className="grid gap-4 sm:grid-cols-3">
                         <div className="grid gap-1.5">
                             <Label htmlFor="paid_date">Date received</Label>
                             <Input id="paid_date" type="date" value={data.paid_date} onChange={(e) => setData('paid_date', e.target.value)} />
                             <InputError message={errors.paid_date} />
                         </div>
                         <div className="grid gap-1.5">
-                            <Label htmlFor="amount">Amount</Label>
+                            <Label htmlFor="amount">Amount received</Label>
                             <Input
                                 id="amount"
                                 type="number"
                                 step="0.01"
                                 min="0.01"
-                                max={invoice.balance_due}
                                 value={data.amount}
                                 onChange={(e) => setData('amount', e.target.value)}
                                 className="text-right font-mono"
                             />
                             <InputError message={errors.amount} />
                         </div>
+                        <div className="grid gap-1.5">
+                            <Label htmlFor="tax_withheld">Tax withheld (2307)</Label>
+                            <Input
+                                id="tax_withheld"
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={data.tax_withheld}
+                                onChange={(e) => setData('tax_withheld', e.target.value)}
+                                className="text-right font-mono"
+                            />
+                            <InputError message={errors.tax_withheld} />
+                        </div>
                     </div>
+
+                    {Number(data.tax_withheld) > 0 && (
+                        <label className="flex items-center justify-between rounded-md border p-2.5 text-xs">
+                            <span>BIR Form 2307 certificate received from payer</span>
+                            <Switch checked={data.bir_2307_received} onCheckedChange={(v) => setData('bir_2307_received', v)} />
+                        </label>
+                    )}
+
                     {needsRef && (
                         <div className="grid gap-1.5">
                             <Label htmlFor="reference">
-                                {data.payment_method === 'check'
-                                    ? 'Check no.'
+                                {isCheque
+                                    ? 'Cheque no. *'
                                     : data.payment_method === 'gcash'
-                                      ? 'GCash reference no.'
+                                      ? 'GCash reference no. *'
                                       : data.payment_method === 'card'
-                                        ? 'Card approval code'
-                                        : 'Transfer reference'}
+                                        ? 'Card approval / reference no. *'
+                                        : 'Transfer reference *'}
                             </Label>
                             <Input
                                 id="reference"
@@ -460,9 +650,33 @@ function PaymentDialog({
                             <InputError message={errors.reference} />
                         </div>
                     )}
+
+                    {isCheque && (
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="cheque_bank">Cheque bank</Label>
+                                <Input
+                                    id="cheque_bank"
+                                    value={data.cheque_bank}
+                                    onChange={(e) => setData('cheque_bank', e.target.value)}
+                                    placeholder="e.g. BDO, BPI, Landbank"
+                                />
+                            </div>
+                            <div className="grid gap-1.5">
+                                <Label htmlFor="cheque_date">Cheque date</Label>
+                                <Input
+                                    id="cheque_date"
+                                    type="date"
+                                    value={data.cheque_date}
+                                    onChange={(e) => setData('cheque_date', e.target.value)}
+                                />
+                            </div>
+                        </div>
+                    )}
+
                     {needsBank && (
                         <div className="grid gap-1.5">
-                            <Label>Deposited to</Label>
+                            <Label>Credited to bank account *</Label>
                             <Select value={data.bank_account_id} onValueChange={(v) => setData('bank_account_id', v)}>
                                 <SelectTrigger>
                                     <SelectValue placeholder="Select bank account" />
@@ -478,18 +692,18 @@ function PaymentDialog({
                             <InputError message={errors.bank_account_id} />
                         </div>
                     )}
-                    <p className="text-muted-foreground text-xs">
-                        {data.payment_method === 'cash' && 'Debits Cash on Hand.'}
-                        {data.payment_method === 'gcash' && 'Debits GCash Clearing until the wallet is settled to the bank.'}
-                        {data.payment_method === 'card' && 'Debits Card Clearing until the acquirer settles.'}
-                        {needsBank && 'Debits the selected bank and adds the receipt to its register for reconciliation.'}
-                    </p>
+
+                    <div className="bg-muted/30 flex items-center justify-between rounded-md px-3 py-2 text-xs">
+                        <span>Total applied to invoice (Received + Tax withheld):</span>
+                        <span className="font-mono font-semibold">₱{formatAmount(totalApplied)}</span>
+                    </div>
+
                     <DialogFooter>
                         <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                             Cancel
                         </Button>
                         <Button type="submit" disabled={processing}>
-                            {processing ? 'Recording…' : 'Record payment'}
+                            {processing ? 'Recording…' : 'Record collection'}
                         </Button>
                     </DialogFooter>
                 </form>

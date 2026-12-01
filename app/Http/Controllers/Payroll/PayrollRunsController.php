@@ -13,6 +13,7 @@ use App\Services\Payroll\PayrollCalculator;
 use App\Services\Payroll\PayrollService;
 use App\Services\Payroll\PayslipPresenter;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -159,6 +160,26 @@ class PayrollRunsController extends Controller
                 ->get(['id', 'entity_id', 'name', 'bank_name', 'account_number', 'is_active'])
                 ->map(fn (BankAccount $b) => [...$b->only(['id', 'name', 'bank_name', 'account_number', 'is_active']), 'company' => $b->entity?->name]),
         ]);
+    }
+
+    public function timesheetReview(PayrollPeriod $payrollPeriod): JsonResponse
+    {
+        return response()->json($this->payrollService->timesheetReview($payrollPeriod));
+    }
+
+    public function closeMissingDays(PayrollPeriod $payrollPeriod): RedirectResponse
+    {
+        $summary = $this->payrollService->closeMissingDays($payrollPeriod);
+        if ($summary['dates_closed'] === 0) {
+            return redirect()->back()->with('status', 'No past unrecorded working days to close for this cut-off.');
+        }
+
+        $daysWord = str('day')->plural($summary['dates_closed']);
+
+        return redirect()->back()->with(
+            'status',
+            "Closed {$summary['dates_closed']} past {$daysWord}: {$summary['absent']} absent, {$summary['on_leave']} on leave, {$summary['official_business']} official business, {$summary['holiday']} holiday."
+        );
     }
 
     public function compute(Request $request, PayrollPeriod $payrollPeriod): RedirectResponse

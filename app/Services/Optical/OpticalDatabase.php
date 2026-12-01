@@ -330,6 +330,286 @@ class OpticalDatabase implements OpticalSource
         return $user !== null && (bool) $user->status && password_verify($password, (string) $user->password);
     }
 
+    public function catalogItems(): array
+    {
+        if (! $this->isConfigured()) {
+            return [];
+        }
+
+        try {
+            $catalog = [];
+
+            foreach (self::STOCK as $type => $definition) {
+                $rows = $this->table($definition['table'])
+                    ->whereNull('deleted_at')
+                    ->whereNull('is_sold')
+                    ->whereNull('is_defective')
+                    ->whereNull('is_not_active')
+                    ->select([
+                        'code',
+                        'brand',
+                        'description',
+                        'category',
+                        'item_cost_code',
+                        DB::raw('MAX(price) as price'),
+                        DB::raw('COUNT(*) as qty_on_hand'),
+                    ])
+                    ->groupBy('code', 'brand', 'description', 'category', 'item_cost_code')
+                    ->orderBy('brand')
+                    ->orderBy('code')
+                    ->limit(2500)
+                    ->get();
+
+                // Aggregate across distinct letter cost codes per SKU so unit_cost is the true weighted average
+                // decoded cost instead of an alphabetical MAX() on encoded letter strings.
+                $grouped = [];
+                foreach ($rows as $row) {
+                    $sku = trim((string) ($row->code ?: strtoupper($type)));
+                    $key = mb_strtolower($sku."\u{0}".trim((string) $row->brand)."\u{0}".trim((string) $row->description)."\u{0}".trim((string) $row->category));
+                    $count = (int) $row->qty_on_hand;
+                    $decodedCost = $this->unitCost($row->item_cost_code ?? null);
+                    $price = round((float) ($row->price ?? 0), 2);
+
+                    if (! isset($grouped[$key])) {
+                        $labelParts = array_filter([trim((string) $row->brand), trim((string) $row->description), trim((string) $row->code)]);
+                        $grouped[$key] = [
+                            'id' => "opt:{$type}:{$sku}",
+                            'sku' => $sku,
+                            'name' => $labelParts !== [] ? implode(' — ', $labelParts) : ucfirst($type),
+                            'line_type' => 'product',
+                            'category' => $row->category ?: ucfirst($type),
+                            'price' => $price,
+                            'cost_sum' => 0.0,
+                            'costed_qty' => 0,
+                            'qty_on_hand' => 0,
+                        ];
+                    }
+
+                    $grouped[$key]['price'] = max($grouped[$key]['price'], $price);
+                    $grouped[$key]['qty_on_hand'] += $count;
+                    if ($decodedCost > 0) {
+                        $grouped[$key]['cost_sum'] += $decodedCost * $count;
+                        $grouped[$key]['costed_qty'] += $count;
+                    }
+                }
+
+                foreach ($grouped as $item) {
+                    $avgUnitCost = $item['costed_qty'] > 0 ? round($item['cost_sum'] / $item['costed_qty'], 2) : 0.0;
+
+                    $catalog[] = [
+                        'id' => $item['id'],
+                        'sku' => $item['sku'],
+                        'name' => $item['name'],
+                        'line_type' => 'product',
+                        'category' => $item['category'],
+                        'selling_price' => number_format($item['price'], 2, '.', ''),
+                        'wholesale_price' => null,
+                        'unit_cost' => number_format($avgUnitCost, 2, '.', ''),
+                        'qty_on_hand' => $item['qty_on_hand'],
+                    ];
+                }
+            }
+
+            $hasPrice = $this->hasColumn('service_fees', 'price');
+            $services = $this->table('service_fees')
+                ->whereNull('deleted_at')
+                ->orderBy('name')
+                ->get(['id', 'name', ...($hasPrice ? ['price'] : [])]);
+
+            foreach ($services as $fee) {
+                $label = (string) $fee->name;
+                $lower = strtolower($label);
+                $lineType = match (true) {
+                    str_contains($lower, 'repair') => 'repair',
+                    str_contains($lower, 'edging') => 'edging',
+                    str_contains($lower, 'exam') || str_contains($lower, 'consult') => 'eye_exam',
+                    default => 'service',
+                };
+                $price = $hasPrice ? round((float) ($fee->price ?? 0), 2) : 0.0;
+
+                $catalog[] = [
+                    'id' => "opt:service:{$fee->id}",
+                    'sku' => 'SVC-'.$fee->id,
+                    'name' => $label,
+                    'line_type' => $lineType,
+                    'category' => 'Service',
+                    'selling_price' => number_format($price, 2, '.', ''),
+                    'wholesale_price' => null,
+                    'unit_cost' => '0.00',
+                    'qty_on_hand' => 0,
+                ];
+            }
+
+            return $catalog;
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    public function findOrderBySlip(string $slipNo): ?array
+    {
+        $slipNo = trim($slipNo);
+        if ($slipNo === '' || ! $this->isConfigured()) {
+            return null;
+        }
+
+        try {
+            $id = $this->table('orders')
+                ->whereNull('deleted_at')
+                ->where('ts_no', $slipNo)
+                ->orderByDesc('id')
+                ->value('id');
+
+            if (! $id) {
+                return null;
+            }
+
+            return $this->ordersById([(int) $id])[0] ?? null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    public function unbilledOrders(array $filters = []): array
+    {
+        if (! $this->isConfigured()) {
+            return ['orders' => [], 'total' => 0];
+        }
+
+        try {
+            $search = trim((string) ($filters['search'] ?? ''));
+            $branch = trim((string) ($filters['branch'] ?? ''));
+            $entityCode = trim((string) ($filters['entity_code'] ?? ''));
+            $opticalMap = trim((string) ($filters['optical_map'] ?? ''));
+            $excludeIds = $this->ids((array) ($filters['exclude_ids'] ?? []));
+            $excludeSlips = array_values(array_unique(array_filter(array_map(
+                fn ($s) => trim((string) $s),
+                (array) ($filters['exclude_slips'] ?? [])
+            ))));
+            $limit = max(1, min(100, (int) ($filters['limit'] ?? 50)));
+
+            $query = $this->table('orders')->whereNull('deleted_at');
+
+            if ($entityCode !== '') {
+                $wholesaleEntity = (string) config('optical.wholesale_entity', 'JAM_OPTICUS');
+                $branchMap = (array) config('optical.branch_entities', []);
+                $defaultBranchEntity = (string) config('optical.default_branch_entity', 'A_JAMORA');
+
+                $matchingBranches = [];
+                foreach ($branchMap as $branchKey => $mappedCode) {
+                    if ($mappedCode === $entityCode) {
+                        $matchingBranches[] = strtolower(trim((string) $branchKey));
+                    }
+                }
+                if ($opticalMap !== '' && strtolower($opticalMap) !== 'wholesale') {
+                    $matchingBranches[] = strtolower($opticalMap);
+                }
+                $matchingBranches = array_values(array_unique(array_filter($matchingBranches)));
+
+                if ($entityCode === $wholesaleEntity || strtolower($opticalMap) === 'wholesale') {
+                    $query->where(function (Builder $q) use ($matchingBranches): void {
+                        $q->where('is_wholesale_order', true);
+                        if ($matchingBranches !== []) {
+                            $q->orWhere(function (Builder $bq) use ($matchingBranches): void {
+                                $bq->where('is_wholesale_order', false)
+                                    ->whereIn(DB::raw('LOWER(TRIM(branch))'), $matchingBranches);
+                            });
+                        }
+                    });
+                } else {
+                    $allMappedBranches = array_values(array_unique(array_map(
+                        fn ($k) => strtolower(trim((string) $k)),
+                        array_keys($branchMap)
+                    )));
+
+                    $query->where(function (Builder $q): void {
+                        $q->where('is_wholesale_order', false)->orWhereNull('is_wholesale_order');
+                    });
+
+                    $query->where(function (Builder $q) use ($matchingBranches, $entityCode, $defaultBranchEntity, $allMappedBranches): void {
+                        if ($matchingBranches !== []) {
+                            $q->whereIn(DB::raw('LOWER(TRIM(branch))'), $matchingBranches);
+                        }
+                        if ($entityCode === $defaultBranchEntity) {
+                            $q->orWhereNull('branch')
+                                ->orWhere(DB::raw('TRIM(branch)'), '=', '');
+                            if ($allMappedBranches !== []) {
+                                $q->orWhereNotIn(DB::raw('LOWER(TRIM(branch))'), $allMappedBranches);
+                            }
+                        } elseif ($matchingBranches === []) {
+                            $q->whereRaw('1 = 0');
+                        }
+                    });
+                }
+            }
+
+            if ($excludeIds !== []) {
+                foreach (array_chunk($excludeIds, 500) as $chunk) {
+                    $query->whereNotIn('id', $chunk);
+                }
+            }
+
+            if ($excludeSlips !== []) {
+                foreach (array_chunk($excludeSlips, 500) as $chunk) {
+                    $query->where(function (Builder $q) use ($chunk): void {
+                        $q->whereNull('ts_no')->orWhereNotIn('ts_no', $chunk);
+                    });
+                }
+            }
+
+            if ($branch !== '') {
+                $query->where('branch', $branch);
+            }
+
+            if ($search !== '') {
+                $term = "%{$search}%";
+                $matchingPatients = $this->table('patients')
+                    ->where(function (Builder $q) use ($term): void {
+                        $q->where('firstname', 'like', $term)
+                            ->orWhere('middlename', 'like', $term)
+                            ->orWhere('lastname', 'like', $term);
+                    })
+                    ->limit(200)
+                    ->pluck('id')
+                    ->all();
+
+                $matchingClients = $this->table('clients')
+                    ->where('name', 'like', $term)
+                    ->limit(200)
+                    ->pluck('id')
+                    ->all();
+
+                $query->where(function (Builder $q) use ($term, $matchingPatients, $matchingClients): void {
+                    $q->where('ts_no', 'like', $term)
+                        ->orWhere('walkin_name', 'like', $term)
+                        ->orWhere('wholesale_client_name', 'like', $term)
+                        ->orWhere('branch', 'like', $term)
+                        ->orWhere('si', 'like', $term);
+                    if ($matchingPatients !== []) {
+                        $q->orWhereIn('patient_id', $matchingPatients);
+                    }
+                    if ($matchingClients !== []) {
+                        $q->orWhereIn('wholesale_client_id', $matchingClients);
+                    }
+                });
+            }
+
+            $total = (int) (clone $query)->count();
+            if ($total === 0) {
+                return ['orders' => [], 'total' => 0];
+            }
+
+            $ids = $query->orderByDesc('created_at')->orderByDesc('id')->limit($limit)->pluck('id')->all();
+
+            return [
+                'orders' => $this->ordersById($ids),
+                'total' => $total,
+            ];
+        } catch (Throwable) {
+            return ['orders' => [], 'total' => 0];
+        }
+    }
+
     /**
      * Decoded peso cost of a stock cost code: each letter is a digit (cost_code_mappings), letters without a digit
      * are fillers, and a "." is the decimal point. "AB.AC" with A=1, B=2, C=3 is 12.13.

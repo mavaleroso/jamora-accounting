@@ -10,20 +10,22 @@ use Illuminate\Support\Facades\DB;
 
 class TrialBalanceService
 {
-    public function getTrialBalance(int $periodId): array
+    public function getTrialBalance(int $periodId, ?int $costCenterId = null): array
     {
         $period = AccountingPeriod::findOrFail($periodId);
 
-        $balances = AccountPeriodBalance::query()
-            ->with(['account.accountType'])
-            ->where('accounting_period_id', $periodId)
-            ->get();
+        if ($costCenterId === null) {
+            $balances = AccountPeriodBalance::query()
+                ->with(['account.accountType'])
+                ->where('accounting_period_id', $periodId)
+                ->get();
 
-        if ($balances->isNotEmpty()) {
-            return $this->formatBalances($balances);
+            if ($balances->isNotEmpty()) {
+                return $this->formatBalances($balances);
+            }
         }
 
-        return $this->computeFromPostedLines($period);
+        return $this->computeFromPostedLines($period, $costCenterId);
     }
 
     protected function formatBalances($balances): array
@@ -53,7 +55,7 @@ class TrialBalanceService
         return $result;
     }
 
-    protected function computeFromPostedLines(AccountingPeriod $period): array
+    protected function computeFromPostedLines(AccountingPeriod $period, ?int $costCenterId = null): array
     {
         $rows = JournalEntryLine::query()
             ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
@@ -61,6 +63,8 @@ class TrialBalanceService
             ->join('account_types', 'accounts.account_type_id', '=', 'account_types.id')
             ->where('journal_entries.accounting_period_id', $period->id)
             ->whereIn('journal_entries.status', JournalEntry::LEDGER_STATUSES)
+            ->whereNull('journal_entries.deleted_at')
+            ->when($costCenterId, fn ($q) => $q->where('journal_entry_lines.cost_center_id', $costCenterId))
             ->groupBy(
                 'journal_entry_lines.account_id',
                 'accounts.code',
@@ -82,11 +86,7 @@ class TrialBalanceService
         $result = [];
 
         foreach ($rows as $row) {
-            $net = (float) $row->total_debit - (float) $row->total_credit;
-
-            if ($row->normal_balance === 'credit') {
-                $net = -$net;
-            }
+            $net = round((float) $row->total_debit - (float) $row->total_credit, 2);
 
             if (abs($net) < 0.01) {
                 continue;
@@ -97,8 +97,8 @@ class TrialBalanceService
                 'account_code' => $row->account_code,
                 'account_name' => $row->account_name,
                 'classification' => $row->classification,
-                'debit' => $net > 0 ? round($net, 2) : 0.0,
-                'credit' => $net < 0 ? round(abs($net), 2) : 0.0,
+                'debit' => $net > 0 ? $net : 0.0,
+                'credit' => $net < 0 ? abs($net) : 0.0,
             ];
         }
 

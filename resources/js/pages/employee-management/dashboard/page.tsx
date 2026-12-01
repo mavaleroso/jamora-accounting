@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowRight,
@@ -20,8 +20,9 @@ import * as React from 'react';
 import { PersonAvatar } from '@/components/person-avatar';
 import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/app-layout';
+import { hasPermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
-import type { BreadcrumbItem } from '@/types';
+import type { BreadcrumbItem, SharedData } from '@/types';
 import { TONE } from '../attendance/lib';
 import { RUN_STATUS, type RunStatus } from '../../payroll/runs/lib';
 import { TrendLine, VizStyles, vizVar } from '../reports/charts';
@@ -105,6 +106,8 @@ const KIND_LABEL: Record<string, string> = {
 
 export default function EmployeeDashboardPage(props: Props) {
     const { today, greeting, show, team, trend, inbox, payroll, compliance, people, out } = props;
+    const { auth } = usePage<SharedData>().props;
+    const canManageEmployees = hasPermission(auth, 'libraries.employees.manage');
     const [refreshing, setRefreshing] = React.useState(false);
     const refresh = () => router.reload({ onStart: () => setRefreshing(true), onFinish: () => setRefreshing(false) });
 
@@ -174,7 +177,15 @@ export default function EmployeeDashboardPage(props: Props) {
                             href="/employee-management/compliance"
                         />
                     )}
-                    {!compliance && people && <Tile icon={Users} label="Active employees" value={String(people.active)} hint={`${people.newThisMonth.length} joined this month`} href="/libraries/employees" />}
+                    {!compliance && people && (
+                        <Tile
+                            icon={Users}
+                            label="Active employees"
+                            value={String(people.active)}
+                            hint={`${people.newThisMonth.length} joined this month`}
+                            href={canManageEmployees ? '/libraries/employees' : undefined}
+                        />
+                    )}
                 </div>
 
                 <div className="grid gap-4 xl:grid-cols-3">
@@ -199,7 +210,7 @@ export default function EmployeeDashboardPage(props: Props) {
                         {payroll && <PayrollCard payroll={payroll} today={today} />}
                         {compliance && <ComplianceCard compliance={compliance} today={today} />}
                         {out && <OutCard out={out} />}
-                        {people && <PeopleCard people={people} today={today} />}
+                        {people && <PeopleCard people={people} today={today} canOpenDirectory={canManageEmployees} />}
                     </div>
                 </div>
             </div>
@@ -209,25 +220,32 @@ export default function EmployeeDashboardPage(props: Props) {
 
 /* ---------------------------------------------------------------------------------------------- */
 
-function Tile({ icon: Icon, label, value, hint, tone, href }: { icon: React.ElementType; label: string; value: string; hint: string; tone?: 'amber' | 'rose'; href: string }) {
-    return (
-        <Link
-            href={href}
-            className={cn(
-                'group rounded-xl border bg-card p-3.5 shadow-sm transition-colors hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                tone === 'amber' && 'border-amber-300 dark:border-amber-900',
-                tone === 'rose' && 'border-rose-300 dark:border-rose-900',
-            )}
-        >
+function Tile({ icon: Icon, label, value, hint, tone, href }: { icon: React.ElementType; label: string; value: string; hint: string; tone?: 'amber' | 'rose'; href?: string }) {
+    const className = cn(
+        'group rounded-xl border bg-card p-3.5 shadow-sm transition-colors',
+        href && 'hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        tone === 'amber' && 'border-amber-300 dark:border-amber-900',
+        tone === 'rose' && 'border-rose-300 dark:border-rose-900',
+    );
+    const content = (
+        <>
             <p className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
                 <span className="flex items-center gap-1.5">
                     <Icon className="size-3.5" /> {label}
                 </span>
-                <ArrowRight className="size-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
+                {href && <ArrowRight className="size-3.5 opacity-0 transition-opacity group-hover:opacity-100" />}
             </p>
             <p className={cn('mt-1 font-mono text-2xl font-semibold tabular-nums', tone === 'amber' && 'text-amber-700 dark:text-amber-400', tone === 'rose' && 'text-rose-600 dark:text-rose-400')}>{value}</p>
             <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{hint}</p>
+        </>
+    );
+
+    return href ? (
+        <Link href={href} className={className}>
+            {content}
         </Link>
+    ) : (
+        <div className={className}>{content}</div>
     );
 }
 
@@ -507,7 +525,7 @@ function OutCard({ out }: { out: NonNullable<Props['out']> }) {
     );
 }
 
-function PeopleCard({ people, today }: { people: NonNullable<Props['people']>; today: string }) {
+function PeopleCard({ people, today, canOpenDirectory }: { people: NonNullable<Props['people']>; today: string; canOpenDirectory: boolean }) {
     const rows: { icon: React.ElementType; count: number; text: string; tone?: 'amber' }[] = [
         { icon: BadgeCheck, count: people.probationDue.length, text: 'probation review(s) due within 30 days', tone: 'amber' },
         { icon: IdCard, count: people.missingIds, text: 'missing a government ID', tone: 'amber' },
@@ -515,7 +533,7 @@ function PeopleCard({ people, today }: { people: NonNullable<Props['people']>; t
     ];
 
     return (
-        <Panel title="People" subtitle={`${people.active} active employees`} href="/libraries/employees" linkLabel="Directory">
+        <Panel title="People" subtitle={`${people.active} active employees`} href={canOpenDirectory ? '/libraries/employees' : undefined} linkLabel={canOpenDirectory ? 'Directory' : undefined}>
             <ul className="space-y-2 text-sm">
                 {rows.map(({ icon: Icon, count, text, tone }) => (
                     <li key={text} className="flex items-center gap-2.5">

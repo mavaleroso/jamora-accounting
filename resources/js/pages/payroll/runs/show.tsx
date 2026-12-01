@@ -30,6 +30,7 @@ import { cn } from '@/lib/utils';
 import type { BreadcrumbItem, SharedData } from '@/types';
 import { AdjustmentDialog, PayslipDialog, ReleaseDialog } from './components';
 import { fmtDate, fmtRange, PAYROLL_URL, peso, remittanceDue, RUN_STATUS, stepIndex, STEPS, TONE, type AdjustmentCategory, type Check as CheckItem, type CompanyBankAccount, type PayslipRow, type RunStatus } from './lib';
+import { TimesheetReviewDialog } from './timesheet-review-dialog';
 
 type Stamp = { at: string | null; by: string | null };
 type EntryRef = { id: number; entry_no: string; status: string } | null;
@@ -84,6 +85,7 @@ export default function PayrollRunPage({ run, checks, payslips, totals, remittan
     const { auth } = usePage<SharedData>().props;
     const canManage = hasAnyPermission(auth, ['payroll.manage']);
     const canRun = hasAnyPermission(auth, ['payroll.run']);
+    const canCompute = canManage || canRun;
     const { period } = run;
     const isDraft = run.status === 'draft';
 
@@ -92,6 +94,7 @@ export default function PayrollRunPage({ run, checks, payslips, totals, remittan
     const [selected, setSelected] = React.useState<PayslipRow | null>(null);
     const [adjustFor, setAdjustFor] = React.useState<number | null | undefined>(undefined); // undefined = closed
     const [releaseOpen, setReleaseOpen] = React.useState(false);
+    const [reviewOpen, setReviewOpen] = React.useState(false);
     const [confirm, setConfirm] = React.useState<Confirm>(null);
     const [busy, setBusy] = React.useState(false);
 
@@ -100,9 +103,17 @@ export default function PayrollRunPage({ run, checks, payslips, totals, remittan
         { title: period.code, href: `${PAYROLL_URL}/${run.id}` },
     ];
 
-    const act = (url: string, method: 'post' | 'delete' = 'post') => {
+    const act = (url: string, method: 'post' | 'delete' = 'post', onSuccess?: () => void) => {
         setBusy(true);
-        router.visit(url, { method, preserveScroll: true, onFinish: () => setBusy(false), onSuccess: () => setConfirm(null) });
+        router.visit(url, {
+            method,
+            preserveScroll: true,
+            onFinish: () => setBusy(false),
+            onSuccess: () => {
+                setConfirm(null);
+                onSuccess?.();
+            },
+        });
     };
 
     const needle = query.trim().toLowerCase();
@@ -158,26 +169,26 @@ export default function PayrollRunPage({ run, checks, payslips, totals, remittan
                         </DropdownMenu>
 
                         {isDraft && canManage && (
-                            <>
-                                <Button
-                                    variant="ghost"
-                                    className="text-destructive hover:text-destructive"
-                                    onClick={() =>
-                                        setConfirm({
-                                            title: 'Void this draft?',
-                                            description: 'The draft and its adjustments are discarded and the period can be computed again from scratch.',
-                                            label: 'Void draft',
-                                            url: `${PAYROLL_URL}/${run.id}/void`,
-                                            destructive: true,
-                                        })
-                                    }
-                                >
-                                    <XCircle className="size-4" /> Void
-                                </Button>
-                                <Button variant="outline" disabled={busy} onClick={() => act(`${PAYROLL_URL}/${run.id}/recompute`)}>
-                                    <RotateCcw className={cn('size-4', busy && 'animate-spin')} /> Recompute
-                                </Button>
-                            </>
+                            <Button
+                                variant="ghost"
+                                className="text-destructive hover:text-destructive"
+                                onClick={() =>
+                                    setConfirm({
+                                        title: 'Void this draft?',
+                                        description: 'The draft and its adjustments are discarded and the period can be computed again from scratch.',
+                                        label: 'Void draft',
+                                        url: `${PAYROLL_URL}/${run.id}/void`,
+                                        destructive: true,
+                                    })
+                                }
+                            >
+                                <XCircle className="size-4" /> Void
+                            </Button>
+                        )}
+                        {isDraft && canCompute && (
+                            <Button variant="outline" disabled={busy} onClick={() => setReviewOpen(true)}>
+                                <RotateCcw className={cn('size-4', busy && 'animate-spin')} /> Recompute
+                            </Button>
                         )}
                         {isDraft && canRun && (
                             <Button
@@ -245,7 +256,14 @@ export default function PayrollRunPage({ run, checks, payslips, totals, remittan
                     <Tile label="Total employer cost" value={peso(employerCost)} hint={`Gross + ${peso(run.employer_total)} employer contributions`} />
                 </div>
 
-                {checks.length > 0 && <Checks checks={checks} isDraft={isDraft} range={`date_from=${period.start_date}&date_to=${period.end_date}`} />}
+                {checks.length > 0 && (
+                    <Checks
+                        checks={checks}
+                        isDraft={isDraft}
+                        range={`date_from=${period.start_date}&date_to=${period.end_date}`}
+                        onReviewTimesheets={canCompute ? () => setReviewOpen(true) : undefined}
+                    />
+                )}
 
                 {/* Tabs */}
                 <div className="border-b">
@@ -295,6 +313,16 @@ export default function PayrollRunPage({ run, checks, payslips, totals, remittan
                 {tab === 'accounting' && <Accounting run={run} totals={totals} />}
             </div>
 
+            {isDraft && canCompute && (
+                <TimesheetReviewDialog
+                    period={period}
+                    open={reviewOpen}
+                    onOpenChange={(o) => !o && !busy && setReviewOpen(false)}
+                    onProceed={() => act(`${PAYROLL_URL}/${run.id}/recompute`, 'post', () => setReviewOpen(false))}
+                    proceeding={busy}
+                    proceedLabel="Recompute payroll"
+                />
+            )}
             <PayslipDialog
                 payslip={current}
                 period={period}
@@ -390,8 +418,20 @@ const CHECK_LINK: Record<string, [string, string]> = {
     missing_ids: ['/libraries/employees', 'Employee Directory'],
 };
 
+const TIMESHEET_CHECK_KEYS = new Set(['open_records', 'incomplete', 'no_record_days', 'changed_since_compute']);
+
 /** Time & Attendance links open on the payroll's cut-off (`range` is its date_from / date_to query). */
-function Checks({ checks, isDraft, range }: { checks: CheckItem[]; isDraft: boolean; range: string }) {
+function Checks({
+    checks,
+    isDraft,
+    range,
+    onReviewTimesheets,
+}: {
+    checks: CheckItem[];
+    isDraft: boolean;
+    range: string;
+    onReviewTimesheets?: () => void;
+}) {
     return (
         <section className="space-y-2">
             <h2 className="text-sm font-semibold">{isDraft ? 'Before you approve' : 'Notes from review'}</h2>
@@ -399,16 +439,28 @@ function Checks({ checks, isDraft, range }: { checks: CheckItem[]; isDraft: bool
                 {checks.map((c) => {
                     const Icon = CHECK_ICON[c.level];
                     const link = CHECK_LINK[c.key];
+                    const canResolveInModal = isDraft && !!onReviewTimesheets && TIMESHEET_CHECK_KEYS.has(c.key);
                     return (
                         <li key={c.key} className={cn('flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm', CHECK_TONE[c.level])}>
                             <Icon className="mt-0.5 size-4 shrink-0" />
                             <p className="flex-1">
                                 <span className="font-semibold">{c.count}</span> {c.message}
                             </p>
-                            {link && isDraft && (
-                                <Link href={link[0].includes('/attendance?') ? `${link[0]}&${range}` : link[0]} className="shrink-0 text-xs font-medium underline-offset-2 hover:underline">
-                                    {link[1]}
-                                </Link>
+                            {canResolveInModal ? (
+                                <button
+                                    type="button"
+                                    onClick={onReviewTimesheets}
+                                    className="shrink-0 text-xs font-medium underline-offset-2 hover:underline"
+                                >
+                                    Review timesheets
+                                </button>
+                            ) : (
+                                link &&
+                                isDraft && (
+                                    <Link href={link[0].includes('/attendance?') ? `${link[0]}&${range}` : link[0]} className="shrink-0 text-xs font-medium underline-offset-2 hover:underline">
+                                        {link[1]}
+                                    </Link>
+                                )
                             )}
                         </li>
                     );

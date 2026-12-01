@@ -38,7 +38,11 @@ beforeEach(function () {
     $this->seed(AccountingSetupSeeder::class);
     app(EntityContext::class)->clear();
 
-    config(['optical.start_date' => null]);
+    config([
+        'optical.start_date' => null,
+        'optical.sync_sales' => true,
+        'optical.sync_deposits' => true,
+    ]);
 
     $this->api = new FakeOpticalSource;
     app()->instance(OpticalSource::class, $this->api);

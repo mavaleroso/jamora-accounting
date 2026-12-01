@@ -15,9 +15,11 @@ enum RoleEnum: string
     case Employee = 'Employee';
 
     /**
-     * Sign-offs the Accountant prepares for but the owner gives: approving manual journal entries,
+     * Sign-offs and HR management that belong to the owner: approving manual journal entries,
      * approving and releasing payroll, verifying statutory filings, closing / reopening periods, voiding posted entries,
-     * deciding on employees' requests and handling them for employees,
+     * deciding on employees' requests and handling them for employees, maintaining employee records,
+     * managing the shift library and rosters, managing time records and approving timesheets,
+     * writing and sharing performance reviews,
      * plus user and access administration, company-wide system settings and the audit trail that oversees the Accountant.
      */
     public const OWNER_ONLY = [
@@ -33,6 +35,11 @@ enum RoleEnum: string
         'compliance.verify',
         'requests.approve',
         'requests.manage',
+        'libraries.employees.manage',
+        'libraries.shifts.manage',
+        'roster.manage',
+        'attendance.manage',
+        'evaluations.manage',
     ];
 
     /** Self-service keys a reviewer outside the company has no use for. */

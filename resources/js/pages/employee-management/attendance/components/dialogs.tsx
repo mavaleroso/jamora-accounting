@@ -5,12 +5,14 @@ import InputError from '@/components/input-error';
 import { RichTextEditor } from '@/components/rich-text-editor';
 import { useConfirm } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
+import { DatePicker } from '@/components/ui/date-picker';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { TimePicker } from '@/components/ui/time-picker';
 import { cn } from '@/lib/utils';
 import {
     ATTENDANCE_URL,
@@ -130,7 +132,7 @@ export function ManualEntryDialog({
     today,
 }: Open & { target: ManualEntryTarget; employees: Person[]; today: string }) {
     return (
-        <Shell open={open} onOpenChange={onOpenChange}>
+        <Shell open={open} onOpenChange={onOpenChange} className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
             <ManualEntryForm target={target} employees={employees} today={today} onDone={() => onOpenChange(false)} />
         </Shell>
     );
@@ -154,7 +156,7 @@ function ManualEntryForm({ target, employees, today, onDone }: { target: ManualE
 
     return (
         <form
-            className="space-y-4"
+            className="flex min-h-0 flex-1 flex-col"
             onSubmit={async (e) => {
                 e.preventDefault();
                 if (!isEdit) {
@@ -168,7 +170,7 @@ function ManualEntryForm({ target, employees, today, onDone }: { target: ManualE
                 form.post(`${ATTENDANCE_URL}/punch`, { preserveScroll: true, onSuccess: onDone });
             }}
         >
-            <DialogHeader>
+            <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12">
                 <DialogTitle>{isEdit ? 'Edit time record' : 'Add time record'}</DialogTitle>
                 <DialogDescription>
                     {isEdit
@@ -177,67 +179,85 @@ function ManualEntryForm({ target, employees, today, onDone }: { target: ManualE
                 </DialogDescription>
             </DialogHeader>
 
-            {!isEdit && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="Employee" error={errors.employee_id}>
-                        <Select value={data.employee_id} onValueChange={(v) => setData('employee_id', v)}>
-                            <SelectTrigger>
-                                <SelectValue placeholder="Select employee" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {employees.map((e) => (
-                                    <SelectItem key={e.id} value={String(e.id)}>
-                                        {fullName(e)}{' '}
-                                        <span className="text-muted-foreground">
-                                            · {e.entity?.name ? `${e.entity.name} (${e.employee_code})` : e.employee_code}
-                                        </span>
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </Field>
-                    <Field label="Work date" error={errors.work_date}>
-                        <Input type="date" value={data.work_date} max={today} onChange={(e) => setData('work_date', e.target.value)} />
-                    </Field>
-                </div>
-            )}
+            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                {!isEdit && (
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="Employee" error={errors.employee_id}>
+                            <Select value={data.employee_id} onValueChange={(v) => setData('employee_id', v)}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="Select employee" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {employees.map((e) => (
+                                        <SelectItem key={e.id} value={String(e.id)}>
+                                            {fullName(e)}{' '}
+                                            <span className="text-muted-foreground">
+                                                · {e.entity?.name ? `${e.entity.name} (${e.employee_code})` : e.employee_code}
+                                            </span>
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </Field>
+                        <Field label="Work date" error={errors.work_date}>
+                            <DatePicker
+                                value={data.work_date}
+                                max={today}
+                                clearable={false}
+                                className={cn(errors.work_date && 'border-destructive')}
+                                onChange={(v) => setData('work_date', v)}
+                            />
+                        </Field>
+                    </div>
+                )}
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {(
-                    [
-                        ['time_in', 'Check-in'],
-                        ['break_out', 'Break out'],
-                        ['break_in', 'Break in'],
-                        ['time_out', 'Check-out'],
-                    ] as const
-                ).map(([key, label]) => (
-                    <Field key={key} label={label} error={errors[key]}>
-                        <Input type="time" value={data[key]} onChange={(e) => setData(key, e.target.value)} />
-                    </Field>
-                ))}
+                <section className="bg-muted/20 space-y-3 rounded-xl border p-4">
+                    <div>
+                        <p className="text-xs font-semibold tracking-wide uppercase">Punches</p>
+                        <p className="text-muted-foreground text-[11px]">
+                            {entry?.scheduled_in
+                                ? `Scheduled ${fmtTime(entry.scheduled_in)} – ${fmtTime(entry.scheduled_out)}. Hours, lates and OT are recomputed on save.`
+                                : 'Enter the employee’s punches for the day. Leave blank for any punch not recorded.'}
+                        </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        {(
+                            [
+                                ['time_in', 'Check-in'],
+                                ['break_out', 'Break out'],
+                                ['break_in', 'Break in'],
+                                ['time_out', 'Check-out'],
+                            ] as const
+                        ).map(([key, label]) => (
+                            <Field key={key} label={label} error={errors[key]}>
+                                <TimePicker
+                                    value={data[key]}
+                                    onChange={(v) => setData(key, v)}
+                                    placeholder="—"
+                                    className={cn('bg-background', errors[key] && 'border-destructive')}
+                                />
+                            </Field>
+                        ))}
+                    </div>
+                </section>
+
+                <Field label="Reason" error={errors.notes} hint="Saved to the record’s audit notes.">
+                    <Textarea
+                        value={data.notes}
+                        onChange={(e) => setData('notes', e.target.value)}
+                        rows={3}
+                        placeholder="e.g. Forgot to clock out — confirmed with branch manager"
+                    />
+                </Field>
+
+                {entry?.status === 'approved' && (
+                    <p className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                        This record is approved. Saving changes sends it back for review.
+                    </p>
+                )}
             </div>
-            {entry?.scheduled_in && (
-                <p className="-mt-2 text-[11px] text-muted-foreground">
-                    Scheduled {fmtTime(entry.scheduled_in)} – {fmtTime(entry.scheduled_out)}. Hours, lates and OT are recomputed on save.
-                </p>
-            )}
 
-            <Field label="Reason" error={errors.notes} hint="Saved to the record’s audit notes.">
-                <Textarea
-                    value={data.notes}
-                    onChange={(e) => setData('notes', e.target.value)}
-                    rows={2}
-                    placeholder="e.g. Forgot to clock out — confirmed with branch manager"
-                />
-            </Field>
-
-            {entry?.status === 'approved' && (
-                <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-                    This record is approved. Saving changes sends it back for review.
-                </p>
-            )}
-
-            <DialogFooter>
+            <DialogFooter className="bg-muted/20 shrink-0 border-t px-6 py-3.5">
                 <Button type="button" variant="outline" onClick={onDone}>
                     Cancel
                 </Button>
@@ -265,7 +285,7 @@ export function RequestDialog({
     canPickEmployee,
 }: Open & { target: RequestTarget; employees: Person[]; today: string; canPickEmployee: boolean }) {
     return (
-        <Shell open={open} onOpenChange={onOpenChange}>
+        <Shell open={open} onOpenChange={onOpenChange} className="flex max-h-[92vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
             <RequestForm target={target} employees={employees} today={today} canPickEmployee={canPickEmployee} onDone={() => onOpenChange(false)} />
         </Shell>
     );
@@ -322,77 +342,97 @@ function RequestForm({
     };
 
     return (
-        <form className="space-y-4" onSubmit={submit}>
-            <DialogHeader>
+        <form className="flex min-h-0 flex-1 flex-col" onSubmit={submit}>
+            <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12">
                 <DialogTitle>Request a time correction</DialogTitle>
                 <DialogDescription>
                     Fix a missed or wrong punch. Only the times you change are sent for approval. Overtime is filed in advance under Employee Requests.
                 </DialogDescription>
             </DialogHeader>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-                {canPickEmployee && !entry && (
-                    <Field label="Employee" error={errors.employee_id}>
-                        <Select value={data.employee_id} onValueChange={(v) => setData('employee_id', v)}>
-                            <SelectTrigger>
-                                <SelectValue placeholder="Select employee" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {employees.map((e) => (
-                                    <SelectItem key={e.id} value={String(e.id)}>
-                                        {fullName(e)}
-                                        {e.entity?.name && <span className="text-muted-foreground"> · {e.entity.name}</span>}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+                <div className={cn('grid gap-4', canPickEmployee && !entry ? 'sm:grid-cols-2' : 'sm:max-w-xs')}>
+                    {canPickEmployee && !entry && (
+                        <Field label="Employee" error={errors.employee_id}>
+                            <Select value={data.employee_id} onValueChange={(v) => setData('employee_id', v)}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="Select employee" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {employees.map((e) => (
+                                        <SelectItem key={e.id} value={String(e.id)}>
+                                            {fullName(e)}
+                                            {e.entity?.name && <span className="text-muted-foreground"> · {e.entity.name}</span>}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </Field>
+                    )}
+                    <Field label="Work date" error={errors.work_date}>
+                        <DatePicker
+                            value={data.work_date}
+                            max={today}
+                            disabled={Boolean(entry)}
+                            clearable={false}
+                            className={cn(errors.work_date && 'border-destructive')}
+                            onChange={(v) => setData('work_date', v)}
+                        />
                     </Field>
+                </div>
+
+                {entry && (
+                    <div className="bg-muted/40 rounded-lg border px-3.5 py-2.5 text-xs">
+                        <span className="text-muted-foreground font-medium">On record: </span>
+                        {fmtTime(entry.time_in)} → {fmtTime(entry.time_out)}
+                        {entry.break_out && (
+                            <span className="text-muted-foreground">
+                                {' '}
+                                · break {fmtTime(entry.break_out)}–{fmtTime(entry.break_in)}
+                            </span>
+                        )}
+                        {Number(entry.ot_hours) > 0 && <span className="text-muted-foreground"> · OT {fmtHours(entry.ot_hours)} rendered</span>}
+                    </div>
                 )}
-                <Field label="Work date" error={errors.work_date}>
-                    <Input type="date" value={data.work_date} max={today} disabled={Boolean(entry)} onChange={(e) => setData('work_date', e.target.value)} />
+
+                <section className="bg-muted/20 space-y-3 rounded-xl border p-4">
+                    <div>
+                        <p className="text-xs font-semibold tracking-wide uppercase">Corrected punches</p>
+                        <p className="text-muted-foreground text-[11px]">Fill only the times that are wrong or missing — the others stay as recorded.</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                        {(
+                            [
+                                ['requested_time_in', 'Check-in'],
+                                ['requested_break_out', 'Break out'],
+                                ['requested_break_in', 'Break in'],
+                                ['requested_time_out', 'Check-out'],
+                            ] as const
+                        ).map(([key, label]) => (
+                            <Field key={key} label={label} error={errors[key]}>
+                                <TimePicker
+                                    value={data[key]}
+                                    onChange={(v) => setData(key, v)}
+                                    placeholder="—"
+                                    className={cn('bg-background', errors[key] && 'border-destructive')}
+                                />
+                            </Field>
+                        ))}
+                    </div>
+                </section>
+
+                <Field label="Reason" error={errors.reason}>
+                    <Textarea
+                        value={data.reason}
+                        onChange={(e) => setData('reason', e.target.value)}
+                        rows={3}
+                        maxLength={500}
+                        placeholder="e.g. Forgot to check out, left at 6:05 PM"
+                    />
                 </Field>
             </div>
 
-            {entry && (
-                <div className="rounded-md border bg-muted/40 p-2.5 text-xs">
-                    <span className="text-muted-foreground">On record: </span>
-                    {fmtTime(entry.time_in)} → {fmtTime(entry.time_out)}
-                    {entry.break_out && (
-                        <span className="text-muted-foreground">
-                            {' '}
-                            · break {fmtTime(entry.break_out)}–{fmtTime(entry.break_in)}
-                        </span>
-                    )}
-                    {Number(entry.ot_hours) > 0 && <span className="text-muted-foreground"> · OT {fmtHours(entry.ot_hours)} rendered</span>}
-                </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {(
-                    [
-                        ['requested_time_in', 'Check-in'],
-                        ['requested_break_out', 'Break out'],
-                        ['requested_break_in', 'Break in'],
-                        ['requested_time_out', 'Check-out'],
-                    ] as const
-                ).map(([key, label]) => (
-                    <Field key={key} label={label} error={errors[key]}>
-                        <Input type="time" value={data[key]} onChange={(e) => setData(key, e.target.value)} />
-                    </Field>
-                ))}
-            </div>
-
-            <Field label="Reason" error={errors.reason}>
-                <Textarea
-                    value={data.reason}
-                    onChange={(e) => setData('reason', e.target.value)}
-                    rows={3}
-                    maxLength={500}
-                    placeholder="e.g. Forgot to check out, left at 6:05 PM"
-                />
-            </Field>
-
-            <DialogFooter>
+            <DialogFooter className="bg-muted/20 shrink-0 border-t px-6 py-3.5">
                 <Button type="button" variant="outline" onClick={onDone}>
                     Cancel
                 </Button>

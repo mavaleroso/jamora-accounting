@@ -3,9 +3,27 @@
 namespace App\Http\Controllers\Reports\Concerns;
 
 use App\Models\AccountingPeriod;
+use App\Models\CostCenter;
 
 trait ProvidesPeriodOptions
 {
+    /**
+     * @return list<array<string, mixed>>
+     */
+    protected function branchOptions(): array
+    {
+        return CostCenter::query()
+            ->where('is_active', true)
+            ->orderBy('code')
+            ->get(['id', 'code', 'name'])
+            ->map(fn (CostCenter $c) => [
+                'id' => $c->id,
+                'code' => $c->code,
+                'name' => $c->name,
+            ])
+            ->values()
+            ->all();
+    }
     /**
      * @return list<array<string, mixed>>
      */

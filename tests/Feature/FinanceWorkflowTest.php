@@ -93,11 +93,11 @@ test('confirming books AR, discounts, product vs service revenue and output VAT 
 
     expect((float) $entry->total_debit)->toBe((float) $entry->total_credit)
         ->and((float) lineFor($entry, '1100')->debit)->toBe(3200.0)
-        // Statutory senior/PWD discounts are booked apart from ordinary sales discounts.
+        // Statutory senior/PWD discounts are booked apart from ordinary sales discounts,
+        // and VAT-exempt sales post to 4020 Sales, VAT-Exempt (PDF Section 3.5 Example B).
         ->and((float) lineFor($entry, '4110')->debit)->toBe(800.0)
         ->and(lineFor($entry, '4100'))->toBeNull()
-        ->and((float) lineFor($entry, '4000')->credit)->toBe(3000.0)
-        ->and((float) lineFor($entry, '4010')->credit)->toBe(1000.0)
+        ->and((float) lineFor($entry, '4020')->credit)->toBe(4000.0)
         ->and(lineFor($entry, '2100'))->toBeNull();
 });
 
@@ -167,7 +167,7 @@ test('billing pages render', function () {
     $invoice = makeInvoice();
 
     $this->actingAs($this->user)->get('/billing/invoices')->assertOk()->assertInertia(fn ($p) => $p->component('billing/invoices/page')->has('summary'));
-    $this->actingAs($this->user)->get('/billing/invoices/create')->assertOk();
+    $this->actingAs($this->user)->get('/billing/invoices/create')->assertRedirect(route('billing.invoices.index', ['tab' => 'queue']));
     $this->actingAs($this->user)->get("/billing/invoices/{$invoice->id}")->assertOk()->assertInertia(fn ($p) => $p->component('billing/invoices/show/page'));
     $this->actingAs($this->user)->get('/billing/deposits')->assertOk();
 });

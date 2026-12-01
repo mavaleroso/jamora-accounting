@@ -1,3 +1,4 @@
+import { ActiveCompanyHeader } from '@/components/active-company-header';
 import { AppFooter } from '@/components/app-footer';
 import { AppHeader } from '@/components/app-header';
 import { AppShell } from '@/components/app-shell';
@@ -17,6 +18,7 @@ export default function AppHeaderLayout({ children, breadcrumbs }: AppLayoutProp
             <div className={cn('bg-background flex min-h-svh w-full flex-col', TAB_BAR_SPACING)}>
                 <AppHeader breadcrumbs={breadcrumbs} />
                 <EmployeeViewBanner />
+                <ActiveCompanyHeader />
                 <main data-page-content className={cn(shellWidthClass(contentWidth), 'flex flex-1 flex-col')}>
                     {children}
                 </main>

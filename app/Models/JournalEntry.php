@@ -26,6 +26,8 @@ class JournalEntry extends Model
         'entry_date',
         'reference',
         'memo',
+        'attachment_path',
+        'attachment_name',
         'source_system',
         'source_type',
         'source_id',

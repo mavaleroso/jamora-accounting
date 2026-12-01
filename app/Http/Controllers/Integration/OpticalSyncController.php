@@ -64,7 +64,7 @@ class OpticalSyncController extends Controller
                 ->get()
                 ->keyBy('stream')
                 ->map(fn (SyncCursor $c) => $c->cursor_at?->toIso8601String()),
-            'streams' => OpticalSyncService::STREAMS,
+            'streams' => OpticalSyncService::enabledStreams(),
             'settings' => [
                 'configured' => $source->isConfigured(),
                 'source' => $source->label(),
@@ -74,6 +74,9 @@ class OpticalSyncController extends Controller
                 'start_date' => config('optical.start_date'),
                 'product_entity' => config('optical.product_entity'),
                 'workshop_entity' => config('optical.workshop_entity'),
+                'sync_sales' => (bool) config('optical.sync_sales', false),
+                'sync_deposits' => (bool) config('optical.sync_deposits', false),
+                'write_back_invoices' => (bool) config('optical.write_back_invoices', true),
                 'auto_post' => (bool) config('accounting.auto_post_source_documents', true),
                 'approval' => app(SystemSettings::class)->approveSourceDocuments(),
             ],

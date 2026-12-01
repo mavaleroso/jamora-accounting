@@ -170,6 +170,7 @@ test('the library is the current company\'s, for whoever manages shifts or roste
     $staff->entities()->attach($this->clinic->id, ['is_default' => true]);
     ($this->as)($staff)->get('/libraries/shifts')->assertForbidden();
 
-    expect(RoleEnum::Accountant->defaultPermissions())->toContain('libraries.shifts.manage')
+    expect(RoleEnum::Admin->defaultPermissions())->toContain('libraries.shifts.manage')
+        ->and(RoleEnum::Accountant->defaultPermissions())->not->toContain('libraries.shifts.manage')
         ->and(RoleEnum::AccountingRetainer->defaultPermissions())->not->toContain('libraries.shifts.manage');
 });

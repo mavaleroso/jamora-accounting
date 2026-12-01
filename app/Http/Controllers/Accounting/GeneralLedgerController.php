@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Accounting;
 use App\Exports\ArrayExport;
 use App\Http\Controllers\Controller;
 use App\Models\Account;
+use App\Models\CostCenter;
 use App\Services\Accounting\LedgerService;
 use App\Support\EntityContext;
 use Illuminate\Http\JsonResponse;
@@ -32,9 +33,10 @@ class GeneralLedgerController extends Controller
                 ->get(['id', 'code', 'name', 'account_type_id'])
                 ->map(fn (Account $a) => ['id' => $a->id, 'code' => $a->code, 'name' => $a->name, 'classification' => $a->accountType?->classification])
                 ->values(),
+            'costCenters' => CostCenter::query()->where('is_active', true)->orderBy('code')->get(['id', 'code', 'name']),
             'filters' => $filters,
             'ledger' => $filters['account_id']
-                ? $this->ledgerService->getLedger($filters['account_id'], $filters['date_from'], $filters['date_to'])
+                ? $this->ledgerService->getLedger($filters['account_id'], $filters['date_from'], $filters['date_to'], $filters['cost_center_id'])
                 : null,
         ]);
     }
@@ -46,9 +48,15 @@ class GeneralLedgerController extends Controller
             'account_id' => ['required', 'integer', 'exists:accounts,id'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date'],
+            'cost_center_id' => ['nullable', 'integer', 'exists:cost_centers,id'],
         ]);
 
-        return response()->json($this->ledgerService->getLedger((int) $validated['account_id'], $validated['date_from'] ?? null, $validated['date_to'] ?? null));
+        return response()->json($this->ledgerService->getLedger(
+            (int) $validated['account_id'],
+            $validated['date_from'] ?? null,
+            $validated['date_to'] ?? null,
+            isset($validated['cost_center_id']) ? (int) $validated['cost_center_id'] : null,
+        ));
     }
 
     public function export(Request $request): BinaryFileResponse
@@ -56,7 +64,7 @@ class GeneralLedgerController extends Controller
         $filters = $this->filters($request);
         abort_unless($filters['account_id'], 422, 'Select an account to export.');
 
-        $ledger = $this->ledgerService->getLedger($filters['account_id'], $filters['date_from'], $filters['date_to']);
+        $ledger = $this->ledgerService->getLedger($filters['account_id'], $filters['date_from'], $filters['date_to'], $filters['cost_center_id']);
         $account = $ledger['account'];
 
         $rows = [['', '', '', 'Balance brought forward', '', '', $ledger['opening_balance']]];
@@ -89,12 +97,14 @@ class GeneralLedgerController extends Controller
             'account_id' => ['nullable', 'integer', 'exists:accounts,id'],
             'date_from' => ['nullable', 'date'],
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+            'cost_center_id' => ['nullable', 'integer', 'exists:cost_centers,id'],
         ]);
 
         return [
             'account_id' => isset($validated['account_id']) ? (int) $validated['account_id'] : null,
             'date_from' => $validated['date_from'] ?? Carbon::now('Asia/Manila')->startOfMonth()->toDateString(),
             'date_to' => $validated['date_to'] ?? Carbon::now('Asia/Manila')->toDateString(),
+            'cost_center_id' => isset($validated['cost_center_id']) ? (int) $validated['cost_center_id'] : null,
         ];
     }
 }

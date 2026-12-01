@@ -23,6 +23,7 @@ class JournalEntryUpdateRequest extends FormRequest
             'entry_date' => ['required', 'date'],
             'reference' => ['nullable', 'string', 'max:255'],
             'memo' => ['nullable', 'string', 'max:2000'],
+            'attachment' => ['nullable', 'file', 'max:10240'],
             'status' => ['nullable', 'string', 'in:draft,pending'],
             'lines' => ['required', 'array', 'min:2'],
             'lines.*.account_id' => ['required', 'integer', 'exists:accounts,id'],
@@ -30,6 +31,7 @@ class JournalEntryUpdateRequest extends FormRequest
             'lines.*.credit' => ['required', 'numeric', 'min:0'],
             'lines.*.memo' => ['nullable', 'string', 'max:500'],
             'lines.*.cost_center_id' => ['nullable', 'integer', 'exists:cost_centers,id'],
+            'lines.*.partner_id' => ['nullable', 'integer', 'exists:partners,id'],
         ];
     }
 

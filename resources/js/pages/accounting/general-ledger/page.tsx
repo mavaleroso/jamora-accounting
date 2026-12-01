@@ -6,6 +6,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { TableShell } from '@/components/ui/table-shell';
 import AppLayout from '@/layouts/app-layout';
@@ -40,7 +41,13 @@ type Ledger = {
     total_credit: number;
     lines: Line[];
 };
-type Props = { accounts: AccountOpt[]; filters: { account_id: number | null; date_from: string; date_to: string }; ledger: Ledger | null };
+type CostCenter = { id: number; code: string; name: string };
+type Props = {
+    accounts: AccountOpt[];
+    costCenters?: CostCenter[];
+    filters: { account_id: number | null; date_from: string; date_to: string; cost_center_id?: number | null };
+    ledger: Ledger | null;
+};
 
 const sourceLabel: Record<string, string> = {
     invoice: 'Invoice',
@@ -55,12 +62,17 @@ const sourceLabel: Record<string, string> = {
     cash_payment: 'Cash payment',
 };
 
-export default function GeneralLedgerPage({ accounts, filters, ledger }: Props) {
+export default function GeneralLedgerPage({ accounts, costCenters = [], filters, ledger }: Props) {
     const [accountId, setAccountId] = useState<number | ''>(filters.account_id ?? '');
     const [from, setFrom] = useState(filters.date_from);
     const [to, setTo] = useState(filters.date_to);
+    const [branchId, setBranchId] = useState(filters.cost_center_id ? String(filters.cost_center_id) : 'all');
 
-    const query = { account_id: accountId, date_from: from, date_to: to };
+    const query: Record<string, string | number> = { account_id: accountId, date_from: from, date_to: to };
+    if (branchId !== 'all') query.cost_center_id = branchId;
+    const exportParams = new URLSearchParams({ account_id: String(accountId), date_from: from, date_to: to });
+    if (branchId !== 'all') exportParams.set('cost_center_id', branchId);
+
     const run = (e?: React.FormEvent) => {
         e?.preventDefault();
         if (accountId === '') return;
@@ -82,9 +94,7 @@ export default function GeneralLedgerPage({ accounts, filters, ledger }: Props) 
                                     Print / PDF
                                 </Button>
                                 <Button variant="outline" asChild>
-                                    <a
-                                        href={`/accounting/general-ledger/export?${new URLSearchParams({ account_id: String(accountId), date_from: from, date_to: to })}`}
-                                    >
+                                    <a href={`/accounting/general-ledger/export?${exportParams.toString()}`}>
                                         <FileSpreadsheetIcon className="size-4" />
                                         Excel
                                     </a>
@@ -104,6 +114,24 @@ export default function GeneralLedgerPage({ accounts, filters, ledger }: Props) 
                             placeholder="Choose an account…"
                         />
                     </div>
+                    {costCenters.length > 0 && (
+                        <div className="grid min-w-[180px] gap-1.5">
+                            <Label className="text-xs">Branch</Label>
+                            <Select value={branchId} onValueChange={setBranchId}>
+                                <SelectTrigger>
+                                    <SelectValue placeholder="All branches" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">All branches</SelectItem>
+                                    {costCenters.map((c) => (
+                                        <SelectItem key={c.id} value={String(c.id)}>
+                                            {c.code} · {c.name}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    )}
                     <div className="grid gap-1.5">
                         <Label className="text-xs">From</Label>
                         <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />

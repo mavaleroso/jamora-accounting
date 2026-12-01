@@ -25,6 +25,9 @@ type Settings = {
     start_date: string | null;
     product_entity: string | null;
     workshop_entity: string | null;
+    sync_sales: boolean;
+    sync_deposits: boolean;
+    write_back_invoices?: boolean;
     auto_post: boolean;
     approval: boolean;
 };
@@ -203,8 +206,23 @@ export default function OpticalSyncPage({ runs, lastRun, failedCount, reviewCoun
                                     </span>
                                 }
                             />
-                            <Row label="Access" value="Read-only — accounting never changes the POS" />
+                            <Row
+                                label="Access"
+                                value={
+                                    settings.write_back_invoices
+                                        ? 'Read-only sync + invoice write-back (marks stock sold & records orders)'
+                                        : 'Direct read-only DB — accounting never changes optical-new'
+                                }
+                            />
                             <Row label="Stock, services and passwords" value="Read live, never copied" />
+                            <Row
+                                label="Sales & collections mode"
+                                value={
+                                    settings.sync_sales || settings.sync_deposits
+                                        ? 'Legacy auto-sync enabled (orders/payments booked from optical-new)'
+                                        : 'Entered in Accounting (Sales Invoice + Job Slip lookup; no double-booking)'
+                                }
+                            />
                             <Row
                                 label="Go-live date"
                                 value={
