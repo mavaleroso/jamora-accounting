@@ -40,6 +40,7 @@ export type Employee = {
     civil_status?: string | null;
     birth_date?: string | null;
     position?: string | null;
+    department?: string | null;
     email?: string | null;
     phone?: string | null;
     address?: string | null;
@@ -74,8 +75,9 @@ export type Employee = {
     charge_bank_account_id?: number | null;
     charge_bank_account?: CompanyBank | null;
     is_active: boolean;
-    /** How SSS / PhilHealth / Pag-IBIG are deducted; a missing agency (or null) = automatic. */
-    contribution_settings?: Partial<Record<ContributionAgency, ContributionSetting>> | null;
+    is_timekeeping_exempt?: boolean;
+    /** How SSS / PhilHealth / Pag-IBIG / Withholding Tax are deducted; a missing agency (or null) = automatic. */
+    contribution_settings?: Partial<Record<ContributionAgency | 'withholding_tax', ContributionSetting>> | null;
     /** The login linked to this employee (every new employee gets one). */
     user?: { id: number; username: string | null; email: string | null; status: boolean; roles?: { id: number; name: string }[] } | null;
 };
@@ -132,6 +134,7 @@ export type Policy = {
     /** Every preset break lasts exactly this long (company policy: one hour). */
     presetBreakMinutes?: number;
     statutory?: StatutoryTables;
+    philhealthMode?: 'fixed_250' | 'statutory_5pct';
 };
 
 /** Monthly contribution tables from config/people.php (statutory). */
@@ -146,7 +149,7 @@ export type StatutoryTables = {
         ec_high: number;
         ec_threshold: number;
     };
-    philhealth: { rate: number; floor: number; ceiling: number };
+    philhealth: { rate: number; floor: number; ceiling: number; fixed_share?: number };
     pagibig: { rate_employee: number; rate_employee_low: number; low_threshold: number; rate_employer: number; max_fund_salary: number };
 };
 
@@ -218,6 +221,15 @@ export function statutoryEstimate(monthly: number, t: StatutoryTables) {
         },
     };
 }
+
+export type PositionOption = {
+    id: number;
+    code: string;
+    name: string;
+    department: string | null;
+};
+
+export const PRESET_DEPARTMENTS = ['HUMAN RESOURCES', 'OPERATIONS (GT)', 'WAREHOUSE (GT)'];
 
 export const PRESET_POSITIONS = [
     'Lead Optometrist',

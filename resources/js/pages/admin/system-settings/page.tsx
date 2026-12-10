@@ -11,7 +11,7 @@ import { fmtClock, fmtDuration, overtimeWindow } from '@/lib/overtime-policy';
 import { cn } from '@/lib/utils';
 import type { BreadcrumbItem } from '@/types';
 import { Head, useForm } from '@inertiajs/react';
-import { AlertTriangle, BookCheck, CalendarClock, Clock, Loader2, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, BookCheck, CalendarClock, Clock, Loader2, ShieldCheck, Wallet } from 'lucide-react';
 import * as React from 'react';
 
 const URL_BASE = '/admin/system-settings';
@@ -45,7 +45,8 @@ type Props = {
     /** Today in Manila, "YYYY-MM-DD", for the leave example. */
     today: string;
     accounting: AccountingSettings;
-    lastChange: { overtime: LastChange; leave: LastChange; accounting: LastChange };
+    payroll: PayrollSettings;
+    lastChange: { overtime: LastChange; leave: LastChange; accounting: LastChange; payroll?: LastChange };
 };
 
 type AccountingSettings = {
@@ -55,7 +56,13 @@ type AccountingSettings = {
     pending_count: number;
 };
 
-export default function SystemSettingsPage({ overtime, defaultShift, leave, accounting, today, lastChange }: Props) {
+type PayrollSettings = {
+    contribution_schedule: 'second_cutoff' | 'split';
+    philhealth_mode: 'fixed_250' | 'statutory_5pct';
+    philhealth_fixed_share: number;
+};
+
+export default function SystemSettingsPage({ overtime, defaultShift, leave, accounting, payroll, today, lastChange }: Props) {
     const form = useForm({
         overtime_break_minutes: String(overtime.break_minutes),
         has_ceiling: overtime.ceiling !== null,
@@ -185,6 +192,8 @@ export default function SystemSettingsPage({ overtime, defaultShift, leave, acco
                 </form>
 
                 <LeaveCard leave={leave} today={today} lastChange={lastChange.leave} />
+
+                <PayrollCard payroll={payroll} lastChange={lastChange.payroll ?? null} />
 
                 <AccountingCard accounting={accounting} lastChange={lastChange.accounting} />
             </div>
@@ -371,6 +380,118 @@ function LeaveCard({ leave, today, lastChange }: { leave: LeaveSettings; today: 
                     <p className="text-muted-foreground text-xs">
                         {changedNote(lastChange)}
                         Applies to leave filed from now on.
+                    </p>
+                    <Button type="submit" disabled={processing || !isDirty} className="shrink-0">
+                        {processing && <Loader2 className="size-4 animate-spin" />} Save changes
+                    </Button>
+                </CardFooter>
+            </Card>
+        </form>
+    );
+}
+
+/** Semi-monthly statutory contribution schedule and PhilHealth computation mode. */
+function PayrollCard({ payroll, lastChange }: { payroll: PayrollSettings; lastChange: LastChange }) {
+    const form = useForm({
+        contribution_schedule: payroll.contribution_schedule,
+        philhealth_mode: payroll.philhealth_mode,
+    });
+    const { data, setData, processing, isDirty } = form;
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        form.put(`${URL_BASE}/payroll`, { preserveScroll: true, onSuccess: () => form.setDefaults() });
+    };
+
+    return (
+        <form onSubmit={submit} className="max-w-3xl">
+            <Card className="gap-0 py-0">
+                <CardHeader className="border-b py-5">
+                    <CardTitle className="flex items-center gap-2 text-base">
+                        <Wallet className="text-muted-foreground size-4" /> Payroll
+                    </CardTitle>
+                    <CardDescription>
+                        How statutory contributions (SSS, PhilHealth, Pag-IBIG) are scheduled across semi-monthly cut-offs and how PhilHealth is
+                        computed.
+                    </CardDescription>
+                </CardHeader>
+
+                <CardContent className="space-y-5 py-6">
+                    <div className="space-y-2">
+                        <Label className="text-sm font-medium">Statutory contribution schedule (semi-monthly)</Label>
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                            {(
+                                [
+                                    {
+                                        value: 'second_cutoff',
+                                        title: '2nd cut-off only (16th–end)',
+                                        desc: 'Deduct 100% of monthly SSS, PhilHealth & Pag-IBIG on the 2nd cut-off. SSS uses combined actual monthly earnings.',
+                                    },
+                                    {
+                                        value: 'split',
+                                        title: 'Split equally (50% each cut-off)',
+                                        desc: 'Deduct half of monthly SSS, PhilHealth & Pag-IBIG on the 1st cut-off and half on the 2nd cut-off.',
+                                    },
+                                ] as const
+                            ).map((opt) => (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => setData('contribution_schedule', opt.value)}
+                                    className={cn(
+                                        'rounded-lg border p-3.5 text-left transition-colors',
+                                        data.contribution_schedule === opt.value
+                                            ? 'border-primary bg-primary/5 ring-primary/20 ring-1'
+                                            : 'hover:bg-muted/40',
+                                    )}
+                                >
+                                    <p className="text-sm font-medium">{opt.title}</p>
+                                    <p className="text-muted-foreground mt-1 text-xs">{opt.desc}</p>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="space-y-2">
+                        <Label className="text-sm font-medium">PhilHealth computation</Label>
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                            {(
+                                [
+                                    {
+                                        value: 'fixed_250',
+                                        title: `Fixed ₱${payroll.philhealth_fixed_share.toFixed(2)} (EE & ER)`,
+                                        desc: 'Matches current company payroll practice (₱250 employee share and ₱250 employer share per month).',
+                                    },
+                                    {
+                                        value: 'statutory_5pct',
+                                        title: 'Statutory 5% (UHC schedule)',
+                                        desc: '5% of monthly basic salary (₱10,000 floor / ₱100,000 ceiling), shared equally 50/50 between employee and employer.',
+                                    },
+                                ] as const
+                            ).map((opt) => (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => setData('philhealth_mode', opt.value)}
+                                    className={cn(
+                                        'rounded-lg border p-3.5 text-left transition-colors',
+                                        data.philhealth_mode === opt.value
+                                            ? 'border-primary bg-primary/5 ring-primary/20 ring-1'
+                                            : 'hover:bg-muted/40',
+                                    )}
+                                >
+                                    <p className="text-sm font-medium">{opt.title}</p>
+                                    <p className="text-muted-foreground mt-1 text-xs">{opt.desc}</p>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                </CardContent>
+
+                <CardFooter className="flex flex-col-reverse gap-3 border-t py-4 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-muted-foreground text-xs">
+                        {changedNote(lastChange)}
+                        Recompute open draft payroll runs after changing these rules.
                     </p>
                     <Button type="submit" disabled={processing || !isDirty} className="shrink-0">
                         {processing && <Loader2 className="size-4 animate-spin" />} Save changes

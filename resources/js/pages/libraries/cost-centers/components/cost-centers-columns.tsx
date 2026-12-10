@@ -2,8 +2,9 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { MoreHorizontalIcon } from 'lucide-react';
 
 import { DataTableColumnHeader } from '@/components/data-table/data-table-column-header';
-import { Badge } from '@/components/ui/badge';
+import { getLibraryAuditColumns, libraryAuditColumnLabels } from '@/components/library-audit-columns';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -13,17 +14,12 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { CostCenter } from '@/types';
 
-function formatDate(value: string | null | undefined): string {
-    if (!value) return '—';
-    return new Date(value).toLocaleDateString();
-}
-
 export const costCentersColumnLabels: Record<string, string> = {
     row_number: '#',
     code: 'Code',
     name: 'Name',
     is_active: 'Active',
-    created_at: 'Created',
+    ...libraryAuditColumnLabels,
 };
 
 export const costCentersFilterableColumns: Record<string, string> = {
@@ -34,12 +30,14 @@ export const costCentersFilterableColumns: Record<string, string> = {
 export type CostCentersTableActions = {
     onEdit: (costCenter: CostCenter) => void;
     onDelete: (costCenter: CostCenter) => void;
+    onToggleStatus: (costCenter: CostCenter, next: boolean) => void;
+    togglingId?: number | null;
 };
 
 export function getCostCentersColumns(
     actions: CostCentersTableActions,
 ): ColumnDef<CostCenter>[] {
-    const { onEdit, onDelete } = actions;
+    const { onEdit, onDelete, onToggleStatus, togglingId } = actions;
 
     return [
         {
@@ -95,21 +93,21 @@ export function getCostCentersColumns(
         },
         {
             accessorKey: 'is_active',
-            header: 'Active',
+            header: 'Status',
             cell: ({ row }) => (
-                <Badge variant={row.original.is_active ? 'default' : 'secondary'}>
-                    {row.original.is_active ? 'Yes' : 'No'}
-                </Badge>
+                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    <Switch
+                        checked={row.original.is_active}
+                        disabled={togglingId === row.original.id}
+                        onCheckedChange={(checked) => onToggleStatus(row.original, checked)}
+                        aria-label={`Toggle status for ${row.original.name}`}
+                    />
+                    <span className="text-muted-foreground text-xs">
+                        {row.original.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                </div>
             ),
         },
-        {
-            accessorKey: 'created_at',
-            header: ({ column }) => <DataTableColumnHeader column={column} title="Created" />,
-            cell: ({ row }) => (
-                <span className="text-muted-foreground">
-                    {formatDate(row.getValue('created_at') as string | undefined)}
-                </span>
-            ),
-        },
+        ...getLibraryAuditColumns<CostCenter>(),
     ];
 }

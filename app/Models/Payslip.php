@@ -15,7 +15,7 @@ class Payslip extends Model
         'payroll_run_id', 'employee_id',
         'basic_pay', 'ot_pay', 'holiday_pay', 'night_diff_pay', 'taxable_allowances', 'non_taxable_allowances',
         'absences', 'tardiness', 'unpaid_leave', 'gross_pay',
-        'sss', 'sss_er', 'sss_ec', 'philhealth', 'philhealth_er', 'pagibig', 'pagibig_er', 'employer_benefits',
+        'sss', 'sss_mpf', 'sss_er', 'sss_mpf_er', 'sss_ec', 'philhealth', 'philhealth_er', 'pagibig', 'pagibig_er', 'employer_benefits',
         'taxable_income', 'is_mwe', 'withholding_tax', 'other_deductions', 'benefit_deductions',
         'net_pay', 'charge_bank_account_id', 'thirteenth_month_accrual', 'meta',
     ];
@@ -34,7 +34,9 @@ class Payslip extends Model
             'unpaid_leave' => 'decimal:2',
             'gross_pay' => 'decimal:2',
             'sss' => 'decimal:2',
+            'sss_mpf' => 'decimal:2',
             'sss_er' => 'decimal:2',
+            'sss_mpf_er' => 'decimal:2',
             'sss_ec' => 'decimal:2',
             'philhealth' => 'decimal:2',
             'philhealth_er' => 'decimal:2',
@@ -54,13 +56,13 @@ class Payslip extends Model
 
     public function employeeContributions(): float
     {
-        return round((float) $this->sss + (float) $this->philhealth + (float) $this->pagibig, 2);
+        return round((float) $this->sss + (float) $this->sss_mpf + (float) $this->philhealth + (float) $this->pagibig, 2);
     }
 
     /** Employer cost on top of gross pay: statutory employer shares plus benefit premiums. */
     public function employerContributions(): float
     {
-        return round((float) $this->sss_er + (float) $this->sss_ec + (float) $this->philhealth_er + (float) $this->pagibig_er + (float) $this->employer_benefits, 2);
+        return round((float) $this->sss_er + (float) $this->sss_mpf_er + (float) $this->sss_ec + (float) $this->philhealth_er + (float) $this->pagibig_er + (float) $this->employer_benefits, 2);
     }
 
     public function totalDeductions(): float

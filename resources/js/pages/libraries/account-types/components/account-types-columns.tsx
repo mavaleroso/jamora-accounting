@@ -2,6 +2,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { MoreHorizontalIcon } from 'lucide-react';
 
 import { DataTableColumnHeader } from '@/components/data-table/data-table-column-header';
+import { getLibraryAuditColumns, libraryAuditColumnLabels } from '@/components/library-audit-columns';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -12,18 +13,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { AccountType } from '@/types';
 
-function formatDate(value: string | null | undefined): string {
-    if (!value) return '—';
-    return new Date(value).toLocaleDateString();
-}
-
 export const accountTypesColumnLabels: Record<string, string> = {
     row_number: '#',
     name: 'Name',
     classification: 'Classification',
     normal_balance: 'Normal Balance',
     statement: 'Statement',
-    created_at: 'Created',
+    ...libraryAuditColumnLabels,
 };
 
 export const accountTypesFilterableColumns: Record<string, string> = {
@@ -116,14 +112,6 @@ export function getAccountTypesColumns(
             header: ({ column }) => <DataTableColumnHeader column={column} title="Statement" />,
             cell: ({ row }) => <span className="text-muted-foreground">{row.getValue('statement')}</span>,
         },
-        {
-            accessorKey: 'created_at',
-            header: ({ column }) => <DataTableColumnHeader column={column} title="Created" />,
-            cell: ({ row }) => (
-                <span className="text-muted-foreground">
-                    {formatDate(row.getValue('created_at') as string | undefined)}
-                </span>
-            ),
-        },
+        ...getLibraryAuditColumns<AccountType>(),
     ];
 }

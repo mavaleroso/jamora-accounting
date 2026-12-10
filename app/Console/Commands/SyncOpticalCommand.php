@@ -27,7 +27,7 @@ class SyncOpticalCommand extends Command
         try {
             $run = $sync->run(null, [
                 'full' => (bool) $this->option('full'),
-                'streams' => $this->option('stream') ?: OpticalSyncService::STREAMS,
+                'streams' => $this->option('stream') ?: OpticalSyncService::enabledStreams(),
                 'retry_failed' => ! $this->option('no-retry'),
             ]);
         } catch (\Throwable $e) {

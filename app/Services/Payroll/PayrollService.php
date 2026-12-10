@@ -156,15 +156,30 @@ class PayrollService
             $p = $run->payslips;
             $sum = fn (string $col) => round((float) $p->sum($col), 2);
 
+            // Split manual deduction adjustments into their proper GL accounts:
+            // company loans / cash advances reduce Advances to Employees (Asset);
+            // SSS and Pag-IBIG loans credit their agency payables; everything else goes to Other Deductions Payable.
+            $deductionAdjustments = $run->adjustments()
+                ->where('kind', PayrollAdjustment::KIND_DEDUCTION)
+                ->get(['category', 'amount']);
+            $advances = round((float) $deductionAdjustments->whereIn('category', ['cash_advance', 'company_loan'])->sum('amount'), 2);
+            $sssLoans = round((float) $deductionAdjustments->where('category', 'sss_loan')->sum('amount'), 2);
+            $pagibigLoans = round((float) $deductionAdjustments->where('category', 'pagibig_loan')->sum('amount'), 2);
+            $totalAdjDeductions = round($sum('other_deductions') - $sum('benefit_deductions'), 2);
+            $otherAdj = round($totalAdjDeductions - $advances - $sssLoans - $pagibigLoans, 2);
+
             $lines = array_values(array_filter([
                 $this->line('salaries_expense', $sum('gross_pay'), 0, 'Gross pay'),
-                $this->line('employer_contributions', $sum('sss_er') + $sum('sss_ec') + $sum('philhealth_er') + $sum('pagibig_er'), 0, 'Employer share — SSS, EC, PhilHealth, Pag-IBIG'),
+                $this->line('employer_contributions', $sum('sss_er') + $sum('sss_mpf_er') + $sum('sss_ec') + $sum('philhealth_er') + $sum('pagibig_er'), 0, 'Employer share — SSS, MPF, EC, PhilHealth, Pag-IBIG'),
                 $this->line('benefits_expense', $sum('employer_benefits'), 0, 'Employer share — benefit programs'),
-                $this->line('sss_payable', 0, $sum('sss') + $sum('sss_er') + $sum('sss_ec'), 'SSS contributions (EE + ER + EC)'),
+                $this->line('sss_payable', 0, $sum('sss') + $sum('sss_mpf') + $sum('sss_er') + $sum('sss_mpf_er') + $sum('sss_ec'), 'SSS contributions (EE + MPF + ER + EC)'),
                 $this->line('philhealth_payable', 0, $sum('philhealth') + $sum('philhealth_er'), 'PhilHealth premiums (EE + ER)'),
                 $this->line('pagibig_payable', 0, $sum('pagibig') + $sum('pagibig_er'), 'Pag-IBIG contributions (EE + ER)'),
                 $this->line('withholding_tax_payable', 0, $sum('withholding_tax'), 'Withholding tax on compensation'),
-                $this->line('other_deductions_payable', 0, $sum('other_deductions') - $sum('benefit_deductions'), 'Loans and other payroll deductions'),
+                $this->line('employee_advances', 0, $advances, 'Employee cash advances and company loans recovered'),
+                $this->line('sss_loans_payable', 0, $sssLoans, 'SSS salary / calamity loan amortizations'),
+                $this->line('pagibig_loans_payable', 0, $pagibigLoans, 'Pag-IBIG loan amortizations'),
+                $this->line('other_deductions_payable', 0, $otherAdj, 'External loans and other payroll deductions'),
                 $this->line('benefits_payable', 0, $sum('benefit_deductions') + $sum('employer_benefits'), 'Benefit programs (EE + ER)'),
                 $this->line('salaries_payable', 0, $sum('net_pay'), 'Net pay'),
             ]));
@@ -316,8 +331,11 @@ class PayrollService
     {
         $period = $run->period;
         $range = [$period->start_date->toDateString(), $period->end_date->toDateString()];
-        $employeeIds = $run->payslips()->pluck('employee_id');
-        $records = fn () => DtrEntry::query()->withoutEntityScope()->whereIn('employee_id', $employeeIds)->whereBetween('work_date', $range);
+        // Timekeeping-exempt employees (e.g. owners / executives) do not punch DTR and must not block approval.
+        $trackedEmployeeIds = $run->payslips()
+            ->whereHas('employee', fn ($q) => $q->withoutEntityScope()->where('is_timekeeping_exempt', false))
+            ->pluck('employee_id');
+        $records = fn () => DtrEntry::query()->withoutEntityScope()->whereIn('employee_id', $trackedEmployeeIds)->whereBetween('work_date', $range);
         $computedAt = $run->payslips()->min('created_at');
 
         return [
@@ -330,7 +348,7 @@ class PayrollService
                 'message' => 'time records have a missing punch — fix the times or decline the day in Time & Attendance.',
             ],
             'no_record_days' => [
-                'count' => $run->payslips()->get(['meta'])->filter(fn (Payslip $p) => ($p->meta['days']['no_record'] ?? 0) > 0)->count(),
+                'count' => $run->payslips()->whereIn('employee_id', $trackedEmployeeIds)->get(['meta'])->filter(fn (Payslip $p) => ($p->meta['days']['no_record'] ?? 0) > 0)->count(),
                 'message' => 'employees have working days without a time record — close those days in Time & Attendance, then recompute.',
             ],
             'changed_since_compute' => [
@@ -509,7 +527,7 @@ class PayrollService
                 $holiday = $isHoliday((int) $employee->entity_id, $date);
 
                 if (! $dtr) {
-                    if (! $isRestDay && ! $holiday) {
+                    if (! $employee->is_timekeeping_exempt && ! $isRestDay && ! $holiday) {
                         $counts['scheduled_days']++;
                         $counts['missing_days']++;
                         $isPast = $date->lt($today);
@@ -798,6 +816,10 @@ class PayrollService
             ->filter(fn (EmployeeBenefit $b) => $b->isEffectiveDuring($period->start_date, $period->end_date))
             ->groupBy('employee_id');
 
+        // For the 2nd cut-off of a semi-monthly month, pull each employee's actual 1st-cutoff SSS-able earnings
+        // so SSS MSC reflects combined monthly earnings across both cut-offs.
+        $priorCutoffEarnings = $this->priorCutoffEarnings($period, $employees->pluck('id'));
+
         $totals = ['gross' => 0.0, 'deductions' => 0.0, 'net' => 0.0, 'employer' => 0.0];
         foreach ($employees as $employee) {
             $data = $this->calculator->compute(
@@ -807,6 +829,7 @@ class PayrollService
                 $leaves,
                 $adjustments->get($employee->id, collect()),
                 $benefits->get($employee->id, collect()),
+                $priorCutoffEarnings->get($employee->id),
             );
 
             $payslip = $run->payslips()->create($data);
@@ -827,6 +850,45 @@ class PayrollService
             'computed_at' => now(),
         ]);
         $run->update(['warnings' => $this->preflight($run->fresh())]);
+    }
+
+    /**
+     * Each employee's actual SSS-able earnings from the 1st cut-off of the same month, when computing
+     * a 2nd cut-off. Returns an empty collection on 1st cut-offs or when no 1st cut-off run exists yet.
+     *
+     * @param  Collection<int, int>  $employeeIds
+     * @return Collection<int, float>
+     */
+    protected function priorCutoffEarnings(PayrollPeriod $period, Collection $employeeIds): Collection
+    {
+        if (! $period->isSemiMonthly() || ! $period->isSecondCutoff() || $employeeIds->isEmpty()) {
+            return collect();
+        }
+
+        $monthStart = $period->start_date->copy()->startOfMonth()->toDateString();
+        $midMonth = $period->start_date->copy()->day(15)->toDateString();
+
+        $firstPeriod = PayrollPeriod::query()
+            ->withoutEntityScope()
+            ->where('entity_id', $period->entity_id)
+            ->where('frequency', PayrollPeriod::FREQUENCY_SEMI_MONTHLY)
+            ->whereBetween('start_date', [$monthStart, $midMonth])
+            ->first();
+
+        $firstRun = $firstPeriod?->activeRun()->first();
+        if (! $firstRun) {
+            return collect();
+        }
+
+        return $firstRun->payslips()
+            ->whereIn('employee_id', $employeeIds)
+            ->get(['employee_id', 'basic_pay', 'absences', 'tardiness', 'unpaid_leave', 'ot_pay', 'holiday_pay', 'night_diff_pay', 'taxable_allowances'])
+            ->mapWithKeys(function (Payslip $p) {
+                $basicEarned = (float) $p->basic_pay - (float) $p->absences - (float) $p->tardiness - (float) $p->unpaid_leave;
+                $sssable = max(0.0, $basicEarned + (float) $p->ot_pay + (float) $p->holiday_pay + (float) $p->night_diff_pay + (float) $p->taxable_allowances);
+
+                return [$p->employee_id => round($sssable, 2)];
+            });
     }
 
     protected function unlockTimeRecords(PayrollRun $run): void

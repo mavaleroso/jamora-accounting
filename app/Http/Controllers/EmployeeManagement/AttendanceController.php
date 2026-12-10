@@ -121,10 +121,13 @@ class AttendanceController extends Controller
         ];
 
         // Period records (timesheets): across all companies in the user's directory when viewing the team.
+        // Exclude records belonging to soft-deleted employees and future dates.
         $periodQuery = DtrEntry::query()
             ->withoutEntityScope()
+            ->whereHas('employee', fn ($q) => $q->withoutGlobalScope('entity'))
             ->when($canViewTeam, fn ($q) => $q->whereIn('entity_id', $companyIds), fn ($q) => $q->where('entity_id', $entityId))
             ->whereBetween('work_date', [$dateFrom, $dateTo])
+            ->whereDate('work_date', '<=', $today->toDateString())
             ->when($employeeId, fn ($q) => $q->where('employee_id', $employeeId));
 
         $entries = (clone $periodQuery)
@@ -154,6 +157,7 @@ class AttendanceController extends Controller
         $period = (clone $periodQuery)->get();
         $pendingCorrections = AttendanceRequest::query()
             ->withoutEntityScope()
+            ->whereHas('employee', fn ($q) => $q->withoutGlobalScope('entity'))
             ->when($canViewTeam, fn ($q) => $q->whereIn('entity_id', $companyIds), fn ($q) => $q->where('entity_id', $entityId))
             ->where('request_type', AttendanceRequest::TYPE_CORRECTION)
             ->where('status', 'pending')
@@ -172,6 +176,7 @@ class AttendanceController extends Controller
         // Overtime requests. Time corrections are decided on the day itself, in Timesheets.
         $requestsBase = AttendanceRequest::query()
             ->withoutEntityScope()
+            ->whereHas('employee', fn ($q) => $q->withoutGlobalScope('entity'))
             ->when($canViewTeam, fn ($q) => $q->whereIn('entity_id', $companyIds), fn ($q) => $q->where('entity_id', $entityId))
             ->where('request_type', AttendanceRequest::TYPE_OVERTIME)
             ->when(! $canViewTeam && $self, fn ($q) => $q->where('employee_id', $self->id));

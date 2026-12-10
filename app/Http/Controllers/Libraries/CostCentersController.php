@@ -20,7 +20,9 @@ class CostCentersController extends Controller
         $page = max(1, (int) $request->get('page', 1));
         $search = trim((string) $request->get('search', ''));
 
-        $query = CostCenter::query()->orderBy('code');
+        $query = CostCenter::query()
+            ->with('updater:id,firstname,lastname,username,avatar')
+            ->orderBy('code');
 
         if ($search !== '') {
             $query->where(function ($q) use ($search) {

@@ -36,10 +36,12 @@ use App\Http\Controllers\Integration\InventoryIntegrationController;
 use App\Http\Controllers\Integration\OpticalSyncController;
 use App\Http\Controllers\Libraries\AccountTypesController;
 use App\Http\Controllers\Libraries\CostCentersController;
+use App\Http\Controllers\Libraries\DepartmentsController;
 use App\Http\Controllers\Libraries\EmployeeOverviewController;
 use App\Http\Controllers\Libraries\EmployeesController;
 use App\Http\Controllers\Libraries\JournalsController;
 use App\Http\Controllers\Libraries\PartnersController;
+use App\Http\Controllers\Libraries\PositionsController;
 use App\Http\Controllers\Libraries\ShiftsController;
 use App\Http\Controllers\Libraries\TaxCodesController;
 use App\Http\Controllers\Libraries\VendorsController;
@@ -246,6 +248,20 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::delete('{shift}', 'destroy')->name('destroy');
         });
 
+        Route::controller(DepartmentsController::class)->prefix('departments')->name('departments.')->middleware('permission:libraries.departments.manage|libraries.employees.manage')->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::put('{department}', 'update')->name('update');
+            Route::delete('{department}', 'destroy')->name('destroy');
+        });
+
+        Route::controller(PositionsController::class)->prefix('positions')->name('positions.')->middleware('permission:libraries.positions.manage|libraries.employees.manage')->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::put('{position}', 'update')->name('update');
+            Route::delete('{position}', 'destroy')->name('destroy');
+        });
+
         Route::controller(EmployeesController::class)->prefix('employees')->name('employees.')->middleware('permission:libraries.employees.manage')->group(function () {
             Route::get('/', 'index')->name('index');
             Route::post('/', 'store')->name('store');
@@ -312,6 +328,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::post('periods/{payrollPeriod}/close-missing-days', 'closeMissingDays')->name('close-missing-days')->middleware('permission:attendance.manage');
             Route::post('periods/{payrollPeriod}/compute', 'compute')->name('compute')->middleware('permission:payroll.manage|payroll.run');
             Route::get('{payrollRun}', 'show')->name('show')->middleware('permission:payroll.view');
+            Route::get('{payrollRun}/sheet', 'sheet')->name('sheet')->middleware('permission:payroll.view');
             Route::get('{payrollRun}/export/{type}', 'export')->name('export')->middleware('permission:payroll.view');
             Route::post('{payrollRun}/recompute', 'recompute')->name('recompute')->middleware('permission:payroll.manage|payroll.run');
             Route::post('{payrollRun}/adjustments', 'storeAdjustment')->name('adjustments.store')->middleware('permission:payroll.manage');
@@ -389,6 +406,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::put('/', 'update')->name('update');
             Route::put('leave', 'updateLeave')->name('leave.update');
             Route::put('accounting', 'updateAccounting')->name('accounting.update');
+            Route::put('payroll', 'updatePayroll')->name('payroll.update');
         });
     });
 

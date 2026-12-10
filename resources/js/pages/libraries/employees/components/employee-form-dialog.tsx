@@ -33,7 +33,6 @@ import {
     MIN_WORKING_AGE,
     PAY_TYPES,
     payEquivalents,
-    PRESET_POSITIONS,
     PROBATION_MONTHS,
     regularShift,
     restDayLabel,
@@ -51,6 +50,7 @@ import {
     type LeaveTypeOption,
     type LinkableUser,
     type Policy,
+    type PositionOption,
 } from '../lib';
 import { EmployeeAvatar } from './employee-avatar';
 
@@ -72,6 +72,7 @@ type FormData = {
     emergency_contact_relationship: string;
     emergency_contact_phone: string;
     position: string;
+    department: string;
     employment_type: string;
     employment_status: string;
     hire_date: string;
@@ -82,6 +83,7 @@ type FormData = {
     break_start: string;
     leave_type_ids: number[];
     is_active: boolean;
+    is_timekeeping_exempt: boolean;
     pay_type: string;
     basic_pay: string;
     vacation_leave_credits: string;
@@ -97,7 +99,7 @@ type FormData = {
     avatar: File | null;
     remove_avatar: boolean;
     /** SSS / PhilHealth / Pag-IBIG deduction, per agency. Amounts are monthly, as typed. */
-    contributions: Record<ContributionAgency, { mode: ContributionMode }>;
+    contributions: Record<ContributionAgency | 'withholding_tax', { mode: ContributionMode }>;
     /** Login: required when adding; offered when editing a record that has none. */
     account: 'new' | 'existing' | 'none';
     username: string;
@@ -137,6 +139,7 @@ const TABS = [
         icon: Briefcase,
         fields: [
             'position',
+            'department',
             'employment_type',
             'employment_status',
             'hire_date',
@@ -145,6 +148,7 @@ const TABS = [
             'break_start',
             'rest_days',
             'is_active',
+            'is_timekeeping_exempt',
         ],
     },
     {
@@ -203,6 +207,7 @@ function initialData(employee: Employee | null, policy: Policy, leaveTypes: Leav
         emergency_contact_relationship: employee?.emergency_contact_relationship ?? '',
         emergency_contact_phone: employee?.emergency_contact_phone ?? '',
         position: employee?.position ?? '',
+        department: employee?.department ?? '',
         employment_type: employee?.employment_type ?? 'probationary',
         employment_status: employee?.employment_status ?? 'active',
         hire_date: toDateInput(employee?.hire_date) || (employee ? '' : new Date().toISOString().slice(0, 10)),
@@ -213,6 +218,7 @@ function initialData(employee: Employee | null, policy: Policy, leaveTypes: Leav
         // Default: every leave type selected.
         leave_type_ids: employee?.leave_type_ids ?? leaveTypes.map((t) => t.id),
         is_active: employee?.is_active ?? true,
+        is_timekeeping_exempt: employee?.is_timekeeping_exempt ?? false,
         pay_type: employee?.pay_type ?? 'monthly',
         basic_pay: employee ? String(employee.basic_pay ?? '') : '',
         vacation_leave_credits: employee ? String(employee.vacation_leave_credits ?? 0) : '',
@@ -226,12 +232,15 @@ function initialData(employee: Employee | null, policy: Policy, leaveTypes: Leav
         tin: employee?.tin ?? '',
         avatar: null,
         remove_avatar: false,
-        contributions: Object.fromEntries(
-            CONTRIBUTIONS.map(({ key }) => {
-                // Anything other than "not deducted" (e.g. an older stored setting) is automatic.
-                return [key, { mode: employee?.contribution_settings?.[key]?.mode === 'none' ? 'none' : 'auto' }];
-            }),
-        ) as FormData['contributions'],
+        contributions: {
+            ...Object.fromEntries(
+                CONTRIBUTIONS.map(({ key }) => {
+                    // Anything other than "not deducted" (e.g. an older stored setting) is automatic.
+                    return [key, { mode: employee?.contribution_settings?.[key]?.mode === 'none' ? 'none' : 'auto' }];
+                }),
+            ),
+            withholding_tax: { mode: employee?.contribution_settings?.withholding_tax?.mode === 'none' ? 'none' : 'auto' },
+        } as FormData['contributions'],
         account: employee ? 'none' : 'new',
         username: '',
         password: employee ? '' : generatePassword(),
@@ -304,6 +313,8 @@ type Props = {
     onOpenChange: (open: boolean) => void;
     employee: Employee | null;
     positions: string[];
+    positionOptions?: PositionOption[];
+    departments?: string[];
     policy: Policy;
     leaveTypes: LeaveTypeOption[];
     linkableUsers?: LinkableUser[];
@@ -330,6 +341,8 @@ function EmployeeForm({
     employee,
     onDone,
     positions,
+    positionOptions: libraryPositions = [],
+    departments = [],
     policy,
     leaveTypes,
     linkableUsers = [],
@@ -438,7 +451,22 @@ function EmployeeForm({
         `Exactly ${breakLength}, unpaid.${sharing.length > 0 ? ` Also on break then: ${sharing.map((b) => b.name).join(', ')}.` : ''}`
     );
     const linkable = linkableUsers.filter((u) => !(u.employee_entity_ids ?? []).includes(Number(data.entity_id)));
-    const positionOptions = Array.from(new Set([...PRESET_POSITIONS, ...positions]));
+    // Position options come directly from Libraries › Positions (plus the employee's current title if it was deactivated).
+    const positionChoices = React.useMemo(() => {
+        const list = libraryPositions.length > 0
+            ? libraryPositions
+            : positions.map((name, i) => ({ id: i, code: '', name, department: null }));
+        if (data.position && !list.some((p) => p.name === data.position)) {
+            return [...list, { id: -1, code: '', name: data.position, department: null }];
+        }
+        return list;
+    }, [libraryPositions, positions, data.position]);
+    const departmentChoices = React.useMemo(() => {
+        if (data.department && !departments.includes(data.department)) {
+            return [...departments, data.department];
+        }
+        return departments;
+    }, [departments, data.department]);
     const tabIndex = TABS.findIndex((t) => t.id === tab);
     const years = age(data.birth_date);
     const latestBirthDate = addMonths(new Date().toISOString().slice(0, 10), -12 * MIN_WORKING_AGE) ?? undefined;
@@ -492,7 +520,8 @@ function EmployeeForm({
     };
 
     const statutory = policy.statutory ? statutoryEstimate(equivalents.monthly, policy.statutory) : null;
-    const setContribution = (key: ContributionAgency, mode: ContributionMode) => setData('contributions', { ...data.contributions, [key]: { mode } });
+    const setContribution = (key: ContributionAgency | 'withholding_tax', mode: ContributionMode) =>
+        setData('contributions', { ...data.contributions, [key]: { mode } });
 
     const leaveIds = data.leave_type_ids;
     const allLeaveSelected = leaveTypes.every((t) => leaveIds.includes(t.id));
@@ -832,16 +861,50 @@ function EmployeeForm({
                     {tab === 'employment' && (
                         <div className="space-y-8">
                             <FormSection title="Position & status" description="Probationary employees can be regularized after at most six months.">
-                                <div className="grid gap-4 sm:grid-cols-3">
-                                    <Field label="Position" htmlFor="position" error={err.position} hint="Pick one or type a new title.">
-                                        <TextCombobox
-                                            id="position"
-                                            value={data.position}
-                                            onValueChange={(v) => setData('position', v)}
-                                            options={positionOptions}
-                                            placeholder="Select a position"
-                                            aria-invalid={!!err.position}
-                                        />
+                                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                                    <Field label="Position" htmlFor="position" error={err.position} hint="Managed in Libraries › Positions.">
+                                        <Select
+                                            value={data.position || '__none__'}
+                                            onValueChange={(v) => {
+                                                const next = v === '__none__' ? '' : v;
+                                                const matched = positionChoices.find((p) => p.name === next);
+                                                setData((d) => ({
+                                                    ...d,
+                                                    position: next,
+                                                    department: !d.department && matched?.department ? matched.department : d.department,
+                                                }));
+                                            }}
+                                        >
+                                            <SelectTrigger id="position" aria-invalid={!!err.position}>
+                                                <SelectValue placeholder="Select a position" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="__none__">None</SelectItem>
+                                                {positionChoices.map((p) => (
+                                                    <SelectItem key={p.name} value={p.name}>
+                                                        {p.name}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </Field>
+                                    <Field label="Department" htmlFor="department" error={err.department} hint="Managed in Libraries › Departments.">
+                                        <Select
+                                            value={data.department || '__none__'}
+                                            onValueChange={(v) => setData('department', v === '__none__' ? '' : v)}
+                                        >
+                                            <SelectTrigger id="department" aria-invalid={!!err.department}>
+                                                <SelectValue placeholder="Select a department" />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                <SelectItem value="__none__">None</SelectItem>
+                                                {departmentChoices.map((d) => (
+                                                    <SelectItem key={d} value={d}>
+                                                        {d}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
                                     </Field>
                                     <Field label="Employment type" required error={err.employment_type}>
                                         <Select value={data.employment_type} onValueChange={(v) => setData('employment_type', v)}>
@@ -1034,6 +1097,23 @@ function EmployeeForm({
                                             checked={data.employment_status !== 'separated' && data.is_active}
                                             disabled={data.employment_status === 'separated'}
                                             onCheckedChange={(v) => setData('is_active', v)}
+                                        />
+                                    </div>
+
+                                    <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
+                                        <div>
+                                            <Label htmlFor="is_timekeeping_exempt" className="text-sm font-medium">
+                                                Timekeeping exempt (no DTR required)
+                                            </Label>
+                                            <p className="text-muted-foreground mt-0.5 text-xs">
+                                                For company owners or executives who do not punch daily time records. Missing DTR days will not block
+                                                payroll approval.
+                                            </p>
+                                        </div>
+                                        <Switch
+                                            id="is_timekeeping_exempt"
+                                            checked={data.is_timekeeping_exempt}
+                                            onCheckedChange={(v) => setData('is_timekeeping_exempt', v)}
                                         />
                                     </div>
                                 </div>
@@ -1268,11 +1348,36 @@ function EmployeeForm({
                                     })}
 
                                     <div className="space-y-3 rounded-lg border p-4">
-                                        <div>
-                                            <p className="text-sm font-semibold">BIR · Withholding tax</p>
-                                            <p className="text-muted-foreground text-[11px]">
-                                                Computed automatically in payroll from the BIR withholding table; minimum wage earners are exempt.
-                                            </p>
+                                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                            <div>
+                                                <p className="text-sm font-semibold">BIR · Withholding tax</p>
+                                                <p className="text-muted-foreground text-[11px]">
+                                                    Computed automatically in payroll from the BIR withholding table; minimum wage earners are exempt.
+                                                </p>
+                                            </div>
+                                            <div
+                                                role="radiogroup"
+                                                aria-label="Withholding tax deduction"
+                                                className="bg-muted grid grid-cols-2 gap-1 rounded-md border p-1 sm:w-64"
+                                            >
+                                                {CONTRIBUTION_MODES.map((m) => (
+                                                    <button
+                                                        key={m.value}
+                                                        type="button"
+                                                        role="radio"
+                                                        aria-checked={data.contributions.withholding_tax.mode === m.value}
+                                                        onClick={() => setContribution('withholding_tax', m.value)}
+                                                        className={cn(
+                                                            'rounded px-2 py-1.5 text-xs font-medium transition-colors',
+                                                            data.contributions.withholding_tax.mode === m.value
+                                                                ? 'bg-background text-foreground shadow-sm'
+                                                                : 'text-muted-foreground hover:text-foreground',
+                                                        )}
+                                                    >
+                                                        {m.label}
+                                                    </button>
+                                                ))}
+                                            </div>
                                         </div>
                                         <div className="grid gap-4 sm:grid-cols-3">
                                             <Field label="TIN" htmlFor="tin" error={err.tin} hint="Needed for BIR 2316 and the alphalist.">
@@ -1284,6 +1389,17 @@ function EmployeeForm({
                                                     className="font-mono"
                                                 />
                                             </Field>
+                                            {data.contributions.withholding_tax.mode === 'none' && (
+                                                <p
+                                                    className={cn(
+                                                        'rounded-md border px-3 py-2.5 text-xs sm:col-span-2',
+                                                        'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
+                                                    )}
+                                                >
+                                                    No withholding tax is deducted on this entity&apos;s payroll (e.g. corporate owner / officer
+                                                    settled separately).
+                                                </p>
+                                            )}
                                         </div>
                                     </div>
                                 </div>

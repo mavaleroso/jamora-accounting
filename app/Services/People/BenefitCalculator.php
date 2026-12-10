@@ -4,6 +4,7 @@ namespace App\Services\People;
 
 use App\Models\BenefitProgram;
 use App\Models\Employee;
+use App\Support\SystemSettings;
 
 /**
  * Calculates statutory and company benefit contributions according to Republic Acts,
@@ -37,15 +38,15 @@ class BenefitCalculator
      * excludes EC.
      *
      * @return array{
-     *     sss: array{employee: float, employer: float, ec: float, msc: ?float, mode: string},
+     *     sss: array{employee: float, employer: float, mpf_employee: float, mpf_employer: float, ec: float, msc: ?float, mode: string},
      *     philhealth: array{employee: float, employer: float, mode: string},
      *     pagibig: array{employee: float, employer: float, mode: string}
      * }
      */
-    public function statutoryFor(Employee $employee, float $monthlyBase): array
+    public function statutoryFor(Employee $employee, float $monthlyBase, ?float $sssBase = null): array
     {
         $table = [
-            'sss' => $this->computeSss($monthlyBase),
+            'sss' => $this->computeSss($sssBase ?? $monthlyBase),
             'philhealth' => $this->computePhilHealth($monthlyBase),
             'pagibig' => $this->computePagIbig($monthlyBase),
         ];
@@ -61,6 +62,8 @@ class BenefitCalculator
                 'mode' => $deducted ? 'auto' : 'none',
             ];
             if ($agency === 'sss') {
+                $out[$agency]['mpf_employee'] = $deducted ? round((float) ($row['mpf_employee'] ?? 0), 2) : 0.0;
+                $out[$agency]['mpf_employer'] = $deducted ? round((float) ($row['mpf_employer'] ?? 0), 2) : 0.0;
                 $out[$agency]['ec'] = $ec;
                 $out[$agency]['msc'] = $deducted ? ($row['msc'] ?? null) : null;
             }
@@ -72,6 +75,7 @@ class BenefitCalculator
     /**
      * SSS 2025 Schedule (RA 11199): 15% (EE 5%, ER 10% + EC).
      * Monthly Salary Credit (MSC) clamped between 5,000 and 35,000 in 500 brackets.
+     * Regular SS applies up to 20,000 MSC; excess MSC (20,500–35,000) goes to MPF (WISP).
      */
     public function computeSss(float $basicPay): array
     {
@@ -81,30 +85,38 @@ class BenefitCalculator
             'msc_min' => 5000,
             'msc_max' => 35000,
             'msc_step' => 500,
+            'mpf_threshold' => 20000,
             'ec_low' => 10,
             'ec_high' => 30,
             'ec_threshold' => 15000,
         ]);
 
         $msc = max($cfg['msc_min'], min($cfg['msc_max'], round($basicPay / $cfg['msc_step']) * $cfg['msc_step']));
+        $mpfThreshold = (float) ($cfg['mpf_threshold'] ?? 20000);
+        $regMsc = min($msc, $mpfThreshold);
+        $mpfMsc = max(0.0, $msc - $mpfThreshold);
 
-        $ee = round($msc * $cfg['rate_employee'], 2);
-        $erBase = round($msc * $cfg['rate_employer'], 2);
+        $ee = round($regMsc * $cfg['rate_employee'], 2);
+        $mpfEe = round($mpfMsc * $cfg['rate_employee'], 2);
+        $erBase = round($regMsc * $cfg['rate_employer'], 2);
+        $mpfEr = round($mpfMsc * $cfg['rate_employer'], 2);
         $ec = $msc < $cfg['ec_threshold'] ? $cfg['ec_low'] : $cfg['ec_high'];
         $er = round($erBase + $ec, 2);
 
         return [
             'employee_share' => $ee,
             'employer_share' => $er,
-            'total' => round($ee + $er, 2),
+            'mpf_employee' => $mpfEe,
+            'mpf_employer' => $mpfEr,
+            'total' => round($ee + $mpfEe + $er + $mpfEr, 2),
             'msc' => $msc,
             'ec' => $ec,
         ];
     }
 
     /**
-     * PhilHealth (Universal Health Care Act): 5% premium, shared equally 50-50.
-     * Floor: 10,000 / Ceiling: 100,000.
+     * PhilHealth: either flat ₱250 EE / ₱250 ER (actual company payroll mode) or
+     * Universal Health Care Act 5% premium shared equally 50-50 (floor 10,000 / ceiling 100,000).
      */
     public function computePhilHealth(float $basicPay): array
     {
@@ -112,7 +124,18 @@ class BenefitCalculator
             'rate' => 0.05,
             'floor' => 10000,
             'ceiling' => 100000,
+            'fixed_share' => 250.00,
         ]);
+
+        if (app(SystemSettings::class)->payrollPhilhealthMode() === 'fixed_250') {
+            $share = round((float) ($cfg['fixed_share'] ?? 250.00), 2);
+
+            return [
+                'employee_share' => $share,
+                'employer_share' => $share,
+                'total' => round($share * 2, 2),
+            ];
+        }
 
         $base = max($cfg['floor'], min($cfg['ceiling'], $basicPay));
         $totalPremium = round($base * $cfg['rate'], 2);

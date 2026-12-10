@@ -2,6 +2,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { MoreHorizontalIcon } from 'lucide-react';
 
 import { DataTableColumnHeader } from '@/components/data-table/data-table-column-header';
+import { getLibraryAuditColumns, libraryAuditColumnLabels } from '@/components/library-audit-columns';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -12,11 +13,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { Journal } from '@/types';
 
-function formatDate(value: string | null | undefined): string {
-    if (!value) return '—';
-    return new Date(value).toLocaleDateString();
-}
-
 export const journalsColumnLabels: Record<string, string> = {
     row_number: '#',
     code: 'Code',
@@ -25,7 +21,7 @@ export const journalsColumnLabels: Record<string, string> = {
     sequence_prefix: 'Prefix',
     default_account: 'Default Account',
     next_sequence: 'Next Sequence',
-    created_at: 'Created',
+    ...libraryAuditColumnLabels,
 };
 
 export const journalsFilterableColumns: Record<string, string> = {
@@ -129,14 +125,6 @@ export function getJournalsColumns(actions: JournalsTableActions): ColumnDef<Jou
                 <span className="tabular-nums text-muted-foreground">{row.getValue('next_sequence')}</span>
             ),
         },
-        {
-            accessorKey: 'created_at',
-            header: ({ column }) => <DataTableColumnHeader column={column} title="Created" />,
-            cell: ({ row }) => (
-                <span className="text-muted-foreground">
-                    {formatDate(row.getValue('created_at') as string | undefined)}
-                </span>
-            ),
-        },
+        ...getLibraryAuditColumns<Journal>(),
     ];
 }

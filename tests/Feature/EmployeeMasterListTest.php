@@ -100,23 +100,22 @@ test('the master list moves employees to their employer with their login, number
         ->and((float) $sil->annual_entitlement)->toBe(5.0)
         ->and($sil->min_service_months)->toBe(12);
 
-    // Sheila: ₱50 per day worked, company-provided communication, and the 2027 attendance bonus.
+    // Sheila: JAM Opticus Corp., ID 42, monthly ₱12,389.58, OPERATIONS (GT), communication & 2027 attendance bonus.
     $sheila->refresh();
     $benefits = EmployeeBenefit::with('program')->where('employee_id', $sheila->id)->get()->keyBy('program.code');
     expect($sheila->entity_id)->toBe($this->JAM_OPTICUS->id)
-        ->and($sheila->employee_code)->toBe('014')
-        ->and($sheila->pay_type)->toBe('daily')
-        ->and((float) $sheila->basic_pay)->toBe(475.0)
-        ->and($benefits->keys()->sort()->values()->all())->toBe(['COMMUNICATION', 'PERFECT_ATTENDANCE', 'TRANSPORT_DAILY'])
-        ->and((float) $benefits['TRANSPORT_DAILY']->employer_share)->toBe(50.0)
-        ->and($benefits['TRANSPORT_DAILY']->program->isPerDay())->toBeTrue()
+        ->and($sheila->employee_code)->toBe('42')
+        ->and($sheila->pay_type)->toBe('monthly')
+        ->and((float) $sheila->basic_pay)->toBe(12389.58)
+        ->and($sheila->department)->toBe('OPERATIONS (GT)')
+        ->and($benefits->keys()->sort()->values()->all())->toBe(['COMMUNICATION', 'PERFECT_ATTENDANCE'])
         ->and($benefits['PERFECT_ATTENDANCE']->effective_date->toDateString())->toBe('2027-01-01')
         ->and($benefits['PERFECT_ATTENDANCE']->program->affectsPayroll())->toBeFalse();
 
     // Running it again changes nothing.
     $this->seed(EmployeeMasterListSeeder::class);
-    expect(EmployeeBenefit::count())->toBe(5)
-        ->and(BenefitProgram::count())->toBe(3);
+    expect(EmployeeBenefit::count())->toBe(4)
+        ->and(BenefitProgram::count())->toBe(4);
 });
 
 test('an employee with time records is not moved, and the leave types and pay HR set are kept', function () {

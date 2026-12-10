@@ -47,7 +47,7 @@ class UserUpdateRequest extends FormRequest
             'sex' => ['required', 'string', 'max:50'],
             'contact_number' => ['required', 'string', 'max:50'],
             'birthdate' => ['required', 'date'],
-            'position' => ['required', 'string', 'max:255'],
+            'position' => ['nullable', 'string', 'max:255'],
             'date_started' => ['required', 'date'],
             'avatar' => ['nullable', 'image', 'max:2048'],
         ];

@@ -36,10 +36,12 @@ class PayrollPeriodsController extends Controller
             'month' => ['required', 'date_format:Y-m'],
             'months' => ['nullable', 'integer', 'min:1', 'max:12'],
             'frequency' => ['required', Rule::in([PayrollPeriod::FREQUENCY_SEMI_MONTHLY, PayrollPeriod::FREQUENCY_MONTHLY])],
+            'cutoff' => ['nullable', Rule::in(['both', 'first', 'second'])],
             'first_pay_day' => ['nullable', 'integer', 'min:0', 'max:31'],
             'second_pay_day' => ['nullable', 'integer', 'min:0', 'max:31'],
         ]);
 
+        $cutoff = $data['cutoff'] ?? 'both';
         $payDays = config('people.payroll.pay_days');
         $firstPay = (int) ($data['first_pay_day'] ?? $payDays['first']);
         $secondPay = (int) ($data['second_pay_day'] ?? $payDays['second']);
@@ -50,12 +52,17 @@ class PayrollPeriodsController extends Controller
 
         for ($i = 0; $i < ($data['months'] ?? 1); $i++) {
             $month = Carbon::createFromFormat('Y-m-d', $data['month'].'-01')->addMonthsNoOverflow($i);
-            $ranges = $data['frequency'] === PayrollPeriod::FREQUENCY_MONTHLY
-                ? [[$month->copy(), $month->copy()->endOfMonth(), $month->format('Y-m'), $secondPay]]
-                : [
-                    [$month->copy(), $month->copy()->day(15), $month->format('Y-m').'-1', $firstPay],
-                    [$month->copy()->day(16), $month->copy()->endOfMonth(), $month->format('Y-m').'-2', $secondPay],
-                ];
+            if ($data['frequency'] === PayrollPeriod::FREQUENCY_MONTHLY) {
+                $ranges = [[$month->copy(), $month->copy()->endOfMonth(), $month->format('Y-m'), $secondPay]];
+            } else {
+                $ranges = [];
+                if ($cutoff !== 'second') {
+                    $ranges[] = [$month->copy(), $month->copy()->day(15), $month->format('Y-m').'-1', $firstPay];
+                }
+                if ($cutoff !== 'first') {
+                    $ranges[] = [$month->copy()->day(16), $month->copy()->endOfMonth(), $month->format('Y-m').'-2', $secondPay];
+                }
+            }
 
             foreach ($ranges as [$start, $end, $suffix, $payDay]) {
                 if ($this->overlaps($start, $end)) {

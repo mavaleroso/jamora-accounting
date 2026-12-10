@@ -51,6 +51,7 @@ import {
     type LeaveTypeOption,
     type LinkableUser,
     type Policy,
+    type PositionOption,
 } from './lib';
 
 const breadcrumbs: BreadcrumbItem[] = [
@@ -83,6 +84,8 @@ type Props = {
     filters: Filters;
     stats: Stats;
     positions: string[];
+    positionOptions?: PositionOption[];
+    departments?: string[];
     policy: Policy;
     leaveTypes: LeaveTypeOption[];
     linkableUsers?: LinkableUser[];
@@ -108,6 +111,8 @@ export default function EmployeesPage({
     filters,
     stats,
     positions = [],
+    positionOptions = [],
+    departments = [],
     policy,
     leaveTypes = [],
     linkableUsers = [],
@@ -548,6 +553,8 @@ export default function EmployeesPage({
                 onOpenChange={setFormOpen}
                 employee={editing}
                 positions={positions}
+                positionOptions={positionOptions}
+                departments={departments}
                 policy={policy}
                 leaveTypes={leaveTypes}
                 linkableUsers={linkableUsers}

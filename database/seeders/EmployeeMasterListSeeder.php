@@ -47,23 +47,24 @@ class EmployeeMasterListSeeder extends Seeder
     private const PERFECT_ATTENDANCE_FROM = '2027-01-01';
 
     /**
-     * [last name, first name, employer, employee ID no., daily wage ₱, transport ₱ per day, communication provided].
+     * [last name, first name, employer, employee ID no., pay_type, basic_pay ₱, department, monthly de minimis ₱, transport ₱ per day, communication provided, timekeeping exempt, statutory/tax exempt].
+     * JAM Opticus Corp. rows match the actual 2026 company payroll sheets (fixed semi-monthly basic = daily x 313 / 12).
      * Doc Ann is Mary Ann Almonguera; Doc Lawrence is Joseph Lawrence Jamora.
      *
-     * @var list<array{0: string, 1: string, 2: string, 3: string, 4: float, 5: ?float, 6: bool}>
+     * @var list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: float, 6: ?string, 7: ?float, 8: ?float, 9: bool, 10: bool, 11: bool}>
      */
     private const EMPLOYEES = [
-        ['Carillo', 'Roselyn', 'JAM_OPTICUS', '002', 475.00, null, true],
-        ['Cabunagan', 'Sheila Mae', 'JAM_OPTICUS', '014', 475.00, 50.0, true],
-        ['Banias', 'Leah', 'A_JAMORA', '122', 475.00, null, false],
-        ['Calimas', 'Jerome', 'A_JAMORA', '101', 475.00, null, false],
-        ['Estobo', 'Ed John', 'AL_JAMORA', '1108', 475.00, null, false],
-        ['Garcia', 'Juniza', 'A_JAMORA', '088', 475.00, null, false],
-        ['Llena', 'Sharmila', 'AL_JAMORA', '1107', 475.00, null, true],
-        ['Jamora', 'Joseph Lawrence', 'AL_JAMORA', '103', 1533.54, null, false],
-        ['Almonguera', 'Mary Ann', 'A_JAMORA', '012', 1533.54, null, false],
-        ['Lozano', 'Jowie', 'A_JAMORA', '040', 540.00, null, false],
-        ['Tanieo', 'Jeffrey', 'A_JAMORA', '1109', 475.00, null, false],
+        ['Carillo', 'Roselyn', 'JAM_OPTICUS', '20', 'monthly', 12389.58, 'OPERATIONS (GT)', null, null, true, false, false],
+        ['Cabunagan', 'Sheila Mae', 'JAM_OPTICUS', '42', 'monthly', 12389.58, 'OPERATIONS (GT)', null, null, true, false, false],
+        ['Tanieo', 'Jeffrey', 'JAM_OPTICUS', '43', 'monthly', 12389.58, 'WAREHOUSE (GT)', null, null, false, false, false],
+        ['Banias', 'Leah', 'A_JAMORA', '122', 'daily', 475.00, null, null, null, false, false, false],
+        ['Calimas', 'Jerome', 'A_JAMORA', '101', 'daily', 475.00, null, null, null, false, false, false],
+        ['Estobo', 'Ed John', 'AL_JAMORA', '1108', 'daily', 475.00, null, null, null, false, false, false],
+        ['Garcia', 'Juniza', 'A_JAMORA', '088', 'daily', 475.00, null, null, null, false, false, false],
+        ['Llena', 'Sharmila', 'AL_JAMORA', '1107', 'daily', 475.00, null, null, null, true, false, false],
+        ['Jamora', 'Joseph Lawrence', 'AL_JAMORA', '103', 'daily', 1533.54, null, null, null, false, false, false],
+        ['Almonguera', 'Mary Ann', 'A_JAMORA', '012', 'daily', 1533.54, 'HUMAN RESOURCES', 25000.00, null, false, true, false],
+        ['Lozano', 'Jowie', 'A_JAMORA', '040', 'daily', 540.00, null, null, null, false, false, false],
     ];
 
     /** @var array<string, BenefitProgram> */
@@ -76,7 +77,7 @@ class EmployeeMasterListSeeder extends Seeder
         $this->programs = $this->programs();
         $today = now()->toDateString();
 
-        foreach (self::EMPLOYEES as [$last, $first, $entityCode, $number, $dailyWage, $transportPerDay, $communication]) {
+        foreach (self::EMPLOYEES as [$last, $first, $entityCode, $number, $payType, $basicPay, $department, $deMinimis, $transportPerDay, $communication, $timekeepingExempt, $statutoryExempt]) {
             $matches = Employee::query()->withoutGlobalScopes()->whereNull('deleted_at')
                 ->where('lastname', $last)->where('firstname', $first)->get();
 
@@ -94,14 +95,31 @@ class EmployeeMasterListSeeder extends Seeder
                 continue;
             }
 
-            DB::transaction(function () use ($employee, $entityId, $number, $dailyWage, $leaveTypeIds, $transportPerDay, $communication, $today) {
+            DB::transaction(function () use ($employee, $entityId, $number, $payType, $basicPay, $department, $deMinimis, $leaveTypeIds, $transportPerDay, $communication, $timekeepingExempt, $statutoryExempt, $today) {
                 $this->moveTo($employee, (int) $entityId);
                 $this->setEmployeeNumber($employee, $number);
 
                 // A rate HR has set is kept.
                 if ((float) $employee->basic_pay <= 0) {
-                    $employee->pay_type = 'daily';
-                    $employee->basic_pay = $dailyWage;
+                    $employee->pay_type = $payType;
+                    $employee->basic_pay = $basicPay;
+                }
+
+                if ($department !== null && blank($employee->department)) {
+                    $employee->department = $department;
+                }
+
+                if ($timekeepingExempt && ! $employee->is_timekeeping_exempt) {
+                    $employee->is_timekeeping_exempt = true;
+                }
+
+                if ($statutoryExempt && $employee->contribution_settings === null) {
+                    $employee->contribution_settings = [
+                        'sss' => ['mode' => 'none'],
+                        'philhealth' => ['mode' => 'none'],
+                        'pagibig' => ['mode' => 'none'],
+                        'withholding_tax' => ['mode' => 'none'],
+                    ];
                 }
 
                 // "All leave types" is the default; a list HR picked is kept.
@@ -110,6 +128,9 @@ class EmployeeMasterListSeeder extends Seeder
                 }
                 $employee->save();
 
+                if ($deMinimis !== null) {
+                    $this->enroll($employee, 'DE_MINIMIS', $deMinimis, $today);
+                }
                 if ($transportPerDay !== null) {
                     $this->enroll($employee, 'TRANSPORT_DAILY', $transportPerDay, $today);
                 }
@@ -145,6 +166,12 @@ class EmployeeMasterListSeeder extends Seeder
     private function programs(): array
     {
         $programs = [
+            'DE_MINIMIS' => [
+                'name' => 'Monthly De Minimis Benefits', 'category' => 'allowance',
+                'payroll_mode' => BenefitProgram::MODE_EARNING, 'contribution_basis' => BenefitProgram::BASIS_FIXED,
+                'default_employer_share' => 0, 'is_taxable' => false,
+                'description' => 'Monthly non-taxable de minimis allowance split evenly across semi-monthly cut-offs.',
+            ],
             'TRANSPORT_DAILY' => [
                 'name' => 'Transportation Allowance', 'category' => 'allowance',
                 'payroll_mode' => BenefitProgram::MODE_EARNING, 'contribution_basis' => BenefitProgram::BASIS_PER_DAY,

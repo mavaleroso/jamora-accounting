@@ -17,14 +17,14 @@ class Employee extends Model
     protected $fillable = [
         'entity_id', 'user_id', 'employee_code', 'firstname', 'middlename', 'lastname', 'avatar',
         'gender', 'civil_status', 'birth_date',
-        'position', 'email', 'phone', 'address',
+        'position', 'department', 'email', 'phone', 'address',
         'emergency_contact_name', 'emergency_contact_relationship', 'emergency_contact_phone', 'dependents',
         'default_shift_template_id', 'rest_days', 'break_start', 'leave_type_ids',
         'hire_date', 'regularization_date', 'separation_date', 'employment_status', 'employment_type',
         'pay_type', 'basic_pay',
         'sss_number', 'philhealth_number', 'pagibig_number', 'tin', 'contribution_settings', 'bank_name',
         'bank_account_name', 'bank_account_no', 'charge_bank_account_id', 'leave_credits', 'vacation_leave_credits', 'sick_leave_credits',
-        'is_active',
+        'is_active', 'is_timekeeping_exempt',
     ];
 
     protected $appends = ['name', 'avatar_url'];
@@ -45,23 +45,23 @@ class Employee extends Model
             'leave_type_ids' => 'array',
             'contribution_settings' => 'array',
             'is_active' => 'boolean',
+            'is_timekeeping_exempt' => 'boolean',
         ];
     }
 
     /** No one younger may be employed (RA 9231); a later birth date is a placeholder, not a real one. */
     public const MIN_WORKING_AGE = 15;
 
-    /** Government contributions that can be set per employee. */
-    public const CONTRIBUTIONS = ['sss', 'philhealth', 'pagibig'];
+    /** Government contributions & tax withholding that can be set per employee. */
+    public const CONTRIBUTIONS = ['sss', 'philhealth', 'pagibig', 'withholding_tax'];
 
-    /** auto = computed from the contribution table on the salary; none = not deducted (not covered). */
+    /** auto = computed from the statutory table on the salary; none = not deducted (not covered / handled separately). */
     public const CONTRIBUTION_MODES = ['auto', 'none'];
 
     /**
-     * Whether a government contribution is deducted. Amounts are always computed from the
-     * contribution table on the salary; anything else stored is treated as automatic.
+     * Whether a government contribution or withholding tax is deducted.
      *
-     * @param  'sss'|'philhealth'|'pagibig'  $agency
+     * @param  'sss'|'philhealth'|'pagibig'|'withholding_tax'  $agency
      * @return 'auto'|'none'
      */
     public function contributionMode(string $agency): string

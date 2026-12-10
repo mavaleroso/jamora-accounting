@@ -535,7 +535,8 @@ test('the books follow the POS on their own: quietly, paced, and standing aside 
     $this->api->reads = [];
     $this->travel(1)->minutes();
     app(OpticalSyncService::class)->catchUp(scheduled: true);
-    expect($streams())->toBe(OpticalSyncService::STREAMS)
+    expect($streams())->toBe(OpticalSyncService::enabledStreams())
+        ->and($streams())->not->toContain('users')
         ->and(app(OpticalSyncService::class)->schedulerRunning())->toBeTrue();
 
     $this->api->reads = [];

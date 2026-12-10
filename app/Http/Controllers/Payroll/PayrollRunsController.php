@@ -12,7 +12,9 @@ use App\Models\Payslip;
 use App\Services\Payroll\PayrollCalculator;
 use App\Services\Payroll\PayrollService;
 use App\Services\Payroll\PayslipPresenter;
+use App\Support\SystemSettings;
 use Carbon\Carbon;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -72,15 +74,16 @@ class PayrollRunsController extends Controller
                 'gross' => $sum('gross_pay'),
                 'net' => $sum('net_pay'),
                 'withholding_tax' => $sum('withholding_tax'),
-                'employee_contributions' => $sum('sss', 'philhealth', 'pagibig'),
-                'employer_contributions' => $sum('sss_er', 'sss_ec', 'philhealth_er', 'pagibig_er'),
+                'employee_contributions' => $sum('sss', 'sss_mpf', 'philhealth', 'pagibig'),
+                'employer_contributions' => $sum('sss_er', 'sss_mpf_er', 'sss_ec', 'philhealth_er', 'pagibig_er'),
                 'thirteenth_month' => $sum('thirteenth_month_accrual'),
                 'runs' => $released->count(),
             ],
             'next' => $next ? ['id' => $next->id, 'code' => $next->code, 'pay_date' => $next->pay_date?->toDateString(), 'end_date' => $next->end_date->toDateString(), 'run_id' => $next->activeRun?->id, 'status' => $next->activeRun?->status] : null,
             'activeEmployees' => Employee::query()->where('is_active', true)->where('employment_status', 'active')->count(),
             'policy' => [
-                'contributionSchedule' => config('people.payroll.contribution_schedule'),
+                'contributionSchedule' => app(SystemSettings::class)->payrollContributionSchedule(),
+                'philhealthMode' => app(SystemSettings::class)->payrollPhilhealthMode(),
                 'minimumWage' => (float) config('people.payroll.minimum_wage_daily'),
                 'daysPerYear' => (int) config('people.timekeeping.days_per_year'),
                 'payDays' => config('people.payroll.pay_days'),
@@ -97,7 +100,7 @@ class PayrollRunsController extends Controller
         ]);
 
         $payslips = $run->payslips()
-            ->with('employee:id,employee_code,firstname,middlename,lastname,avatar,position,pay_type,basic_pay,bank_name,bank_account_no,tin,sss_number,philhealth_number,pagibig_number')
+            ->with('employee:id,employee_code,firstname,middlename,lastname,avatar,position,department,pay_type,basic_pay,bank_name,bank_account_no,tin,sss_number,philhealth_number,pagibig_number,is_timekeeping_exempt')
             ->get()
             ->sortBy(fn (Payslip $p) => $p->employee?->lastname.' '.$p->employee?->firstname)
             ->values();
@@ -138,17 +141,17 @@ class PayrollRunsController extends Controller
                 'holiday_pay' => $col('holiday_pay', 'night_diff_pay'),
                 'allowances' => $col('taxable_allowances', 'non_taxable_allowances'),
                 'gross_pay' => $col('gross_pay'),
-                'contributions' => $col('sss', 'philhealth', 'pagibig'),
+                'contributions' => $col('sss', 'sss_mpf', 'philhealth', 'pagibig'),
                 'withholding_tax' => $col('withholding_tax'),
                 'other_deductions' => $col('other_deductions'),
                 'benefit_deductions' => $col('benefit_deductions'),
                 'net_pay' => $col('net_pay'),
-                'employer' => $col('sss_er', 'sss_ec', 'philhealth_er', 'pagibig_er'),
+                'employer' => $col('sss_er', 'sss_mpf_er', 'sss_ec', 'philhealth_er', 'pagibig_er'),
                 'employer_benefits' => $col('employer_benefits'),
                 'thirteenth_month' => $col('thirteenth_month_accrual'),
             ],
             'remittances' => array_values(array_filter([
-                ['agency' => 'SSS', 'form' => 'R-5 / PRN · R-3 collection list', 'employee' => $col('sss'), 'employer' => $col('sss_er'), 'ec' => $col('sss_ec')],
+                ['agency' => 'SSS', 'form' => 'R-5 / PRN · R-3 collection list', 'employee' => $col('sss', 'sss_mpf'), 'employer' => $col('sss_er', 'sss_mpf_er'), 'ec' => $col('sss_ec')],
                 ['agency' => 'PhilHealth', 'form' => 'RF-1 / EPRS', 'employee' => $col('philhealth'), 'employer' => $col('philhealth_er'), 'ec' => 0],
                 ['agency' => 'Pag-IBIG', 'form' => 'MCRF', 'employee' => $col('pagibig'), 'employer' => $col('pagibig_er'), 'ec' => 0],
                 ['agency' => 'BIR', 'form' => '1601-C (withholding tax on compensation)', 'employee' => $col('withholding_tax'), 'employer' => 0, 'ec' => 0],
@@ -288,6 +291,152 @@ class PayrollRunsController extends Controller
     }
 
     /**
+     * Printable landscape Payroll Sheet grouped by department with subtotals, employee signature column,
+     * and approver signatory block (matches actual company payroll sheet layout).
+     */
+    public function sheet(PayrollRun $payrollRun): View
+    {
+        $run = $payrollRun->load(['entity:id,name', 'period', 'approver:id,firstname,lastname']);
+        $periodsPerMonth = $run->period->periodsPerMonth();
+        $hoursPerDay = (int) config('people.timekeeping.regular_hours_per_day', 8);
+
+        $payslips = $run->payslips()
+            ->with('employee:id,employee_code,firstname,middlename,lastname,department,position,pay_type,basic_pay')
+            ->get()
+            ->sortBy(fn (Payslip $p) => ($p->employee?->department ?: 'ZZZ').'|'.($p->employee?->lastname ?? '').'|'.($p->employee?->firstname ?? ''))
+            ->values();
+
+        $numericKeys = [
+            'monthly_basic', 'monthly_de_minimis', 'total_monthly', 'period_basic', 'daily_rate', 'hourly_rate',
+            'period_de_minimis', 'allow_bonus', 'daily_allowance', 'ot_amount', 'total_salary',
+            'absent', 'late', 'tax', 'sss', 'mpf', 'phee', 'hdmf', 'loans', 'sss_loan', 'hdmf_loan', 'ext_loan',
+            'total_deductions', 'adj_add', 'adj_less', 'net_pay',
+        ];
+        $sumRows = function (Collection $rows) use ($numericKeys): array {
+            $out = [];
+            foreach ($numericKeys as $k) {
+                $out[$k] = round((float) $rows->sum($k), 2);
+            }
+
+            return $out;
+        };
+
+        $mapped = $payslips->map(function (Payslip $p) use ($periodsPerMonth) {
+            $e = $p->employee;
+            $meta = $p->meta ?? [];
+            $rates = $meta['rates'] ?? [];
+            $monthlyBasic = round((float) ($rates['monthly'] ?? ($e?->monthlyRate() ?? 0)), 2);
+            $dailyRate = round((float) ($rates['daily'] ?? 0), 2);
+            $hourlyRate = round((float) ($rates['hourly'] ?? 0), 2);
+
+            $benefits = collect($meta['benefits'] ?? []);
+            $adjustments = collect($meta['adjustments'] ?? []);
+
+            // De minimis: non-taxable fixed earning benefits + de_minimis adjustments.
+            $periodDeMinimis = round(
+                (float) $benefits->filter(fn ($b) => ($b['mode'] ?? '') === 'earning' && ! ($b['taxable'] ?? false) && ! array_key_exists('days', $b))->sum('earning')
+                + (float) $adjustments->where('kind', PayrollAdjustment::KIND_EARNING)->where('category', 'de_minimis')->sum('amount'),
+                2
+            );
+            $monthlyDeMinimis = round($periodDeMinimis * $periodsPerMonth, 2);
+
+            // Daily allowance: per-day earning benefits.
+            $dailyAllowance = round(
+                (float) $benefits->filter(fn ($b) => ($b['mode'] ?? '') === 'earning' && array_key_exists('days', $b))->sum('earning'),
+                2
+            );
+
+            // Allowance / bonus / commission / reimbursement + holiday/night diff premiums.
+            $allowBonus = round(
+                (float) $benefits->filter(fn ($b) => ($b['mode'] ?? '') === 'earning' && ($b['taxable'] ?? false) && ! array_key_exists('days', $b))->sum('earning')
+                + (float) $adjustments->where('kind', PayrollAdjustment::KIND_EARNING)->whereIn('category', ['allowance', 'bonus', 'reimbursement'])->sum('amount')
+                + (float) $p->holiday_pay
+                + (float) $p->night_diff_pay,
+                2
+            );
+
+            // Adjustments Add (salary_adjustment) & Less (overpayment, other_deduction, benefit_deductions).
+            $adjAdd = round((float) $adjustments->where('kind', PayrollAdjustment::KIND_EARNING)->where('category', 'salary_adjustment')->sum('amount'), 2);
+            $adjLess = round(
+                (float) $adjustments->where('kind', PayrollAdjustment::KIND_DEDUCTION)->whereIn('category', ['overpayment', 'other_deduction'])->sum('amount')
+                + (float) $p->benefit_deductions,
+                2
+            );
+
+            $loans = round((float) $adjustments->where('kind', PayrollAdjustment::KIND_DEDUCTION)->whereIn('category', ['cash_advance', 'company_loan'])->sum('amount'), 2);
+            $sssLoan = round((float) $adjustments->where('kind', PayrollAdjustment::KIND_DEDUCTION)->where('category', 'sss_loan')->sum('amount'), 2);
+            $hdmfLoan = round((float) $adjustments->where('kind', PayrollAdjustment::KIND_DEDUCTION)->where('category', 'pagibig_loan')->sum('amount'), 2);
+            $extLoan = round((float) $adjustments->where('kind', PayrollAdjustment::KIND_DEDUCTION)->where('category', 'external_loan')->sum('amount'), 2);
+
+            $periodBasic = round((float) $p->basic_pay, 2);
+            $otAmount = round((float) $p->ot_pay, 2);
+            $totalSalary = round($periodBasic + $periodDeMinimis + $allowBonus + $dailyAllowance + $otAmount, 2);
+
+            $absent = round((float) $p->absences + (float) $p->unpaid_leave, 2);
+            $late = round((float) $p->tardiness, 2);
+            $tax = round((float) $p->withholding_tax, 2);
+            $sss = round((float) $p->sss, 2);
+            $mpf = round((float) $p->sss_mpf, 2);
+            $phee = round((float) $p->philhealth, 2);
+            $hdmf = round((float) $p->pagibig, 2);
+
+            $totalDeductions = round($absent + $late + $tax + $sss + $mpf + $phee + $hdmf + $loans + $sssLoan + $hdmfLoan + $extLoan, 2);
+
+            return [
+                'department' => $e?->department ?: 'UNASSIGNED',
+                'employee_code' => $e?->employee_code ?? '',
+                'full_name' => $e ? trim("{$e->lastname}, {$e->firstname}") : '—',
+                'monthly_basic' => $monthlyBasic,
+                'monthly_de_minimis' => $monthlyDeMinimis,
+                'total_monthly' => round($monthlyBasic + $monthlyDeMinimis, 2),
+                'period_basic' => $periodBasic,
+                'daily_rate' => $dailyRate,
+                'hourly_rate' => $hourlyRate,
+                'period_de_minimis' => $periodDeMinimis,
+                'allow_bonus' => $allowBonus,
+                'daily_allowance' => $dailyAllowance,
+                'ot_amount' => $otAmount,
+                'total_salary' => $totalSalary,
+                'absent' => $absent,
+                'late' => $late,
+                'tax' => $tax,
+                'sss' => $sss,
+                'mpf' => $mpf,
+                'phee' => $phee,
+                'hdmf' => $hdmf,
+                'loans' => $loans,
+                'sss_loan' => $sssLoan,
+                'hdmf_loan' => $hdmfLoan,
+                'ext_loan' => $extLoan,
+                'total_deductions' => $totalDeductions,
+                'adj_add' => $adjAdd,
+                'adj_less' => $adjLess,
+                'net_pay' => round((float) $p->net_pay, 2),
+            ];
+        });
+
+        $groups = $mapped->groupBy('department')->map(fn (Collection $rows, string $dept) => [
+            'department' => $dept,
+            'rows' => $rows->values()->all(),
+            'subtotal' => $sumRows($rows),
+        ])->values()->all();
+
+        $approver = $run->approver ? trim("{$run->approver->firstname} {$run->approver->lastname}") : '';
+
+        return view('payroll.sheet', [
+            'run' => $run,
+            'entityName' => $run->entity?->name ?? config('app.name'),
+            'periodLabel' => $run->period->start_date->format('m/d/Y').' - '.$run->period->end_date->format('m/d/Y'),
+            'periodsPerMonth' => $periodsPerMonth,
+            'hoursPerDay' => $hoursPerDay,
+            'groups' => $groups,
+            'grandTotal' => $sumRows($mapped),
+            'approverName' => $approver,
+            'printedAt' => now('Asia/Manila')->format('n/j/Y g:i:s A'),
+        ]);
+    }
+
+    /**
      * CSV downloads: the payroll register, or the bank disbursement list for crediting payroll accounts.
      */
     public function export(PayrollRun $payrollRun, string $type): StreamedResponse
@@ -319,18 +468,18 @@ class PayrollRunsController extends Controller
     private function registerRows(Collection $payslips): array
     {
         $header = [
-            'Employee No.', 'Employee', 'Position', 'Pay type', 'Days worked', 'Basic pay', 'Absences / not employed', 'Late & undertime', 'Unpaid leave',
+            'Employee No.', 'Employee', 'Department', 'Position', 'Pay type', 'Days worked', 'Basic pay', 'Absences / not employed', 'Late & undertime', 'Unpaid leave',
             'Overtime', 'Holiday & rest-day pay', 'Night differential', 'Taxable allowances', 'Non-taxable allowances', 'Gross pay',
-            'SSS (EE)', 'PhilHealth (EE)', 'Pag-IBIG (EE)', 'Taxable income', 'Withholding tax', 'Other deductions', 'Net pay',
-            'SSS (ER)', 'SSS EC', 'PhilHealth (ER)', 'Pag-IBIG (ER)', '13th month accrual', 'MWE',
+            'SSS (EE)', 'SSS MPF (EE)', 'PhilHealth (EE)', 'Pag-IBIG (EE)', 'Taxable income', 'Withholding tax', 'Other deductions', 'Net pay',
+            'SSS (ER)', 'SSS MPF (ER)', 'SSS EC', 'PhilHealth (ER)', 'Pag-IBIG (ER)', '13th month accrual', 'MWE',
         ];
 
         $rows = $payslips->map(fn (Payslip $p) => [
-            $p->employee?->employee_code, $p->employee?->name, $p->employee?->position, $p->employee?->pay_type, $p->meta['days']['worked'] ?? '',
+            $p->employee?->employee_code, $p->employee?->name, $p->employee?->department, $p->employee?->position, $p->employee?->pay_type, $p->meta['days']['worked'] ?? '',
             $p->basic_pay, $p->absences, $p->tardiness, $p->unpaid_leave, $p->ot_pay, $p->holiday_pay, $p->night_diff_pay,
-            $p->taxable_allowances, $p->non_taxable_allowances, $p->gross_pay, $p->sss, $p->philhealth, $p->pagibig,
+            $p->taxable_allowances, $p->non_taxable_allowances, $p->gross_pay, $p->sss, $p->sss_mpf, $p->philhealth, $p->pagibig,
             $p->taxable_income, $p->withholding_tax, $p->other_deductions, $p->net_pay,
-            $p->sss_er, $p->sss_ec, $p->philhealth_er, $p->pagibig_er, $p->thirteenth_month_accrual, $p->is_mwe ? 'Yes' : 'No',
+            $p->sss_er, $p->sss_mpf_er, $p->sss_ec, $p->philhealth_er, $p->pagibig_er, $p->thirteenth_month_accrual, $p->is_mwe ? 'Yes' : 'No',
         ])->all();
 
         return [$header, $rows];

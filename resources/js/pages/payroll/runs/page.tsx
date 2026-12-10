@@ -426,11 +426,19 @@ function GenerateDialog({ open, onOpenChange, today, payDays }: { open: boolean;
         month: today.slice(0, 7),
         months: '1',
         frequency: 'semi_monthly',
+        cutoff: 'both' as 'both' | 'first' | 'second',
         first_pay_day: String(payDays.first),
         second_pay_day: String(payDays.second),
     });
     const { data, setData, errors, processing } = form;
     const confirm = useConfirm();
+    const cutoffLabel = data.frequency === 'monthly'
+        ? 'Monthly'
+        : data.cutoff === 'first'
+          ? '1–15 cut-off'
+          : data.cutoff === 'second'
+            ? '16–end cut-off'
+            : '1–15 and 16–end cut-offs';
     // A day before the cut-off's last day (15 for the 1st–15th, month end otherwise) falls in the next month.
     const dayLabel = (d: string, cutoffEnd: number) =>
         d === '0'
@@ -446,7 +454,7 @@ function GenerateDialog({ open, onOpenChange, today, payDays }: { open: boolean;
                         e.preventDefault();
                         const ok = await confirm({
                             title: 'Generate pay periods?',
-                            description: `Pay periods for ${data.months === '1' ? 'one month' : `${data.months} months`} from ${data.month} are created. Periods that already exist are skipped.`,
+                            description: `${cutoffLabel} for ${data.months === '1' ? 'one month' : `${data.months} months`} from ${data.month} will be created. Periods that already exist are skipped.`,
                             confirmLabel: 'Generate',
                         });
                         if (!ok) return;
@@ -494,19 +502,47 @@ function GenerateDialog({ open, onOpenChange, today, payDays }: { open: boolean;
                             </button>
                         ))}
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
-                        {data.frequency === 'semi_monthly' && (
+                    {data.frequency === 'semi_monthly' && (
+                        <div className="space-y-1.5">
+                            <Label className="text-xs">Cut-off</Label>
+                            <div className="grid grid-cols-3 gap-1 rounded-md border bg-muted p-1">
+                                {(
+                                    [
+                                        ['first', '1–15'],
+                                        ['second', '16–end'],
+                                        ['both', 'Both'],
+                                    ] as const
+                                ).map(([v, label]) => (
+                                    <button
+                                        key={v}
+                                        type="button"
+                                        onClick={() => setData('cutoff', v)}
+                                        className={cn(
+                                            'rounded px-2 py-1.5 text-xs font-medium transition-colors',
+                                            data.cutoff === v ? 'bg-background shadow-sm' : 'text-muted-foreground hover:text-foreground',
+                                        )}
+                                    >
+                                        {label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    <div className={cn('grid gap-3', data.frequency === 'semi_monthly' && data.cutoff === 'both' ? 'grid-cols-2' : 'grid-cols-1')}>
+                        {data.frequency === 'semi_monthly' && data.cutoff !== 'second' && (
                             <div className="space-y-1.5">
                                 <Label className="text-xs">1–15 cut-off paid on</Label>
                                 <Input type="number" min={0} max={31} value={data.first_pay_day} onChange={(e) => setData('first_pay_day', e.target.value)} />
                                 <p className="text-[11px] text-muted-foreground">{dayLabel(data.first_pay_day, 15)}</p>
                             </div>
                         )}
-                        <div className="space-y-1.5">
-                            <Label className="text-xs">{data.frequency === 'semi_monthly' ? '16–end cut-off paid on' : 'Paid on'}</Label>
-                            <Input type="number" min={0} max={31} value={data.second_pay_day} onChange={(e) => setData('second_pay_day', e.target.value)} />
-                            <p className="text-[11px] text-muted-foreground">{dayLabel(data.second_pay_day, 28)} · 0 = last day</p>
-                        </div>
+                        {(data.frequency === 'monthly' || data.cutoff !== 'first') && (
+                            <div className="space-y-1.5">
+                                <Label className="text-xs">{data.frequency === 'semi_monthly' ? '16–end cut-off paid on' : 'Paid on'}</Label>
+                                <Input type="number" min={0} max={31} value={data.second_pay_day} onChange={(e) => setData('second_pay_day', e.target.value)} />
+                                <p className="text-[11px] text-muted-foreground">{dayLabel(data.second_pay_day, 28)} · 0 = last day</p>
+                            </div>
+                        )}
                     </div>
                     <p className="text-[11px] text-muted-foreground">
                         A pay day on a holiday moves to the working day before; one on a Sunday, to the next working day. Wages must be paid at least twice a month, no more than 16 days apart (Labor Code Art. 103). Use monthly only for employees exempt from this rule.

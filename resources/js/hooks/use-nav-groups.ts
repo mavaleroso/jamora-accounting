@@ -21,6 +21,7 @@ import {
     Landmark,
     LayoutDashboard,
     LayoutGrid,
+    Library,
     Link2,
     ListTree,
     Package,
@@ -246,6 +247,8 @@ const librariesNavItems: NavItem[] = [
     { title: 'Account Types', href: '/libraries/account-types', icon: BookOpen },
     { title: 'Journal Types', href: '/libraries/journal-types', icon: Receipt },
     { title: 'Cost Centers', href: '/libraries/cost-centers', icon: Landmark },
+    { title: 'Departments', href: '/libraries/departments', icon: Building2 },
+    { title: 'Positions', href: '/libraries/positions', icon: Briefcase },
     { title: 'Shifts', href: '/libraries/shifts', icon: Clock },
     { title: 'Tax Codes', href: '/libraries/tax-codes', icon: Calculator },
     { title: 'Partners', href: '/libraries/partners', icon: Users },
@@ -364,6 +367,10 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
                 return can('libraries.journals.manage');
             case '/libraries/cost-centers':
                 return can('libraries.cost-centers.manage');
+            case '/libraries/departments':
+                return canAny(['libraries.departments.manage', 'libraries.employees.manage']);
+            case '/libraries/positions':
+                return canAny(['libraries.positions.manage', 'libraries.employees.manage']);
             case '/libraries/shifts':
                 return canAny(['libraries.shifts.manage', 'roster.manage']);
             case '/libraries/tax-codes':
@@ -542,12 +549,16 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
               { title: 'People', icon: Users, items: filteredEmployeeMgmt },
               { title: 'Reports', icon: BarChart3, items: filteredReports, hub: { title: 'Reports', href: REPORTS_HUB_URL, icon: BarChart3 } },
               {
+                  title: 'Libraries',
+                  icon: Library,
+                  items: filteredLibraries,
+              },
+              {
                   title: 'Setup',
                   icon: Settings2,
                   items: [
                       ...filteredBanks.filter(hrefIs('/banks/accounts')),
                       ...filteredIntegration.filter(hrefIs(POSTING_RULES)),
-                      ...filteredLibraries,
                       ...filteredAdmin,
                   ],
               },

@@ -47,7 +47,7 @@ class OpticalSyncService
     /** Money streams are small tables, cheap to check often; staff and stock (large tables) are checked less often. */
     public const QUICK_STREAMS = ['clients', 'suppliers', 'payments', 'orders'];
 
-    public const SLOW_STREAMS = ['users', 'receipts', 'movements'];
+    public const SLOW_STREAMS = ['receipts', 'movements'];
 
     /** Cache keys that pace the checks the books make on their own. */
     protected const AUTO_CHECK = 'optical.auto-check';
@@ -111,6 +111,9 @@ class OpticalSyncService
             }
             if ($stream === 'payments') {
                 return (bool) config('optical.sync_deposits', false);
+            }
+            if ($stream === 'users') {
+                return (bool) config('optical.sync_users', false);
             }
 
             return true;

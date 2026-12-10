@@ -20,7 +20,9 @@ class AccountTypesController extends Controller
         $page = max(1, (int) $request->get('page', 1));
         $search = trim((string) $request->get('search', ''));
 
-        $query = AccountType::query()->orderBy('name');
+        $query = AccountType::query()
+            ->with('updater:id,firstname,lastname,username,avatar')
+            ->orderBy('name');
 
         if ($search !== '') {
             $query->where(function ($q) use ($search) {

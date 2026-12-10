@@ -29,6 +29,7 @@ class PayrollAdjustment extends Model
         'sss_loan' => [self::KIND_DEDUCTION, 'SSS loan amortization', false],
         'pagibig_loan' => [self::KIND_DEDUCTION, 'Pag-IBIG loan amortization', false],
         'company_loan' => [self::KIND_DEDUCTION, 'Company loan', false],
+        'external_loan' => [self::KIND_DEDUCTION, 'External loan', false],
         'overpayment' => [self::KIND_DEDUCTION, 'Salary overpayment recovery', false],
         'other_deduction' => [self::KIND_DEDUCTION, 'Other deduction', false],
     ];

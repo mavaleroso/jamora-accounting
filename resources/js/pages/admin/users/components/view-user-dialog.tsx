@@ -50,7 +50,6 @@ export function ViewUserDialog({ open, onOpenChange, user, isSelf, onEdit, onAcc
                             </DialogTitle>
                             <DialogDescription className="truncate">
                                 @{user.username}
-                                {user.position && ` · ${user.position}`}
                             </DialogDescription>
                             <div className="flex flex-wrap items-center gap-2">
                                 <RoleBadge role={user.roles?.[0]} />

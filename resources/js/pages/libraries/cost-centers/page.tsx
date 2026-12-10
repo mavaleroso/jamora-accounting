@@ -40,7 +40,17 @@ export default function CostCentersPage({
     const [editOpen, setEditOpen] = React.useState(false);
     const [deleteOpen, setDeleteOpen] = React.useState(false);
     const [deleting, setDeleting] = React.useState(false);
+    const [togglingId, setTogglingId] = React.useState<number | null>(null);
     const [selected, setSelected] = React.useState<CostCenter | null>(null);
+
+    const handleToggleStatus = React.useCallback((item: CostCenter, next: boolean) => {
+        setTogglingId(item.id);
+        router.put(
+            `/libraries/cost-centers/${item.id}`,
+            { code: item.code, name: item.name, is_active: next },
+            { preserveScroll: true, onFinish: () => setTogglingId(null) },
+        );
+    }, []);
 
     const columns = React.useMemo(
         () =>
@@ -53,8 +63,10 @@ export default function CostCentersPage({
                     setSelected(item);
                     setDeleteOpen(true);
                 },
+                onToggleStatus: handleToggleStatus,
+                togglingId,
             }),
-        [],
+        [handleToggleStatus, togglingId],
     );
 
     const handlePaginationChange = React.useCallback(

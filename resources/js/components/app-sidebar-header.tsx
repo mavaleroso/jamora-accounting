@@ -18,12 +18,6 @@ const ENTITY_SCOPED_PATH_PREFIXES = [
     '/ap',
     '/banks/reconciliations',
     '/reports',
-    '/libraries/partners',
-    '/libraries/vendors',
-    '/libraries/cost-centers',
-    '/libraries/tax-codes',
-    '/libraries/journal-types',
-    '/libraries/account-types',
     '/integration/optical',
 ] as const;
 

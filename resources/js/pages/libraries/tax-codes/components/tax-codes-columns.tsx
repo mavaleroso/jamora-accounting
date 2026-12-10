@@ -2,8 +2,9 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { MoreHorizontalIcon } from 'lucide-react';
 
 import { DataTableColumnHeader } from '@/components/data-table/data-table-column-header';
-import { Badge } from '@/components/ui/badge';
+import { getLibraryAuditColumns, libraryAuditColumnLabels } from '@/components/library-audit-columns';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -12,11 +13,6 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { TaxCode } from '@/types';
-
-function formatDate(value: string | null | undefined): string {
-    if (!value) return '—';
-    return new Date(value).toLocaleDateString();
-}
 
 function formatRate(rate: number | string): string {
     const numeric = Number(rate);
@@ -32,7 +28,7 @@ export const taxCodesColumnLabels: Record<string, string> = {
     type: 'Type',
     account: 'Account',
     is_active: 'Active',
-    created_at: 'Created',
+    ...libraryAuditColumnLabels,
 };
 
 export const taxCodesFilterableColumns: Record<string, string> = {
@@ -44,10 +40,12 @@ export const taxCodesFilterableColumns: Record<string, string> = {
 export type TaxCodesTableActions = {
     onEdit: (taxCode: TaxCode) => void;
     onDelete: (taxCode: TaxCode) => void;
+    onToggleStatus: (taxCode: TaxCode, next: boolean) => void;
+    togglingId?: number | null;
 };
 
 export function getTaxCodesColumns(actions: TaxCodesTableActions): ColumnDef<TaxCode>[] {
-    const { onEdit, onDelete } = actions;
+    const { onEdit, onDelete, onToggleStatus, togglingId } = actions;
 
     return [
         {
@@ -134,21 +132,21 @@ export function getTaxCodesColumns(actions: TaxCodesTableActions): ColumnDef<Tax
         },
         {
             accessorKey: 'is_active',
-            header: 'Active',
+            header: 'Status',
             cell: ({ row }) => (
-                <Badge variant={row.original.is_active ? 'default' : 'secondary'}>
-                    {row.original.is_active ? 'Yes' : 'No'}
-                </Badge>
+                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    <Switch
+                        checked={row.original.is_active}
+                        disabled={togglingId === row.original.id}
+                        onCheckedChange={(checked) => onToggleStatus(row.original, checked)}
+                        aria-label={`Toggle status for ${row.original.name}`}
+                    />
+                    <span className="text-muted-foreground text-xs">
+                        {row.original.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                </div>
             ),
         },
-        {
-            accessorKey: 'created_at',
-            header: ({ column }) => <DataTableColumnHeader column={column} title="Created" />,
-            cell: ({ row }) => (
-                <span className="text-muted-foreground">
-                    {formatDate(row.getValue('created_at') as string | undefined)}
-                </span>
-            ),
-        },
+        ...getLibraryAuditColumns<TaxCode>(),
     ];
 }

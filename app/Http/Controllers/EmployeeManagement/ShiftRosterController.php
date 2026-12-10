@@ -360,7 +360,7 @@ class ShiftRosterController extends Controller
         $targetEntityId = $targetEmployee?->entity_id ?? $entityContext->id();
 
         $template = ! empty($request->input('shift_template_id'))
-            ? ShiftTemplate::query()->withoutGlobalScope('entity')->where(function ($q) use ($targetEntityId) {
+            ? ShiftTemplate::query()->withoutGlobalScope('entity')->where('is_active', true)->where(function ($q) use ($targetEntityId) {
                 $q->where('entity_id', $targetEntityId)->orWhereNull('entity_id');
             })->find($request->input('shift_template_id'))
             : null;
@@ -372,7 +372,7 @@ class ShiftRosterController extends Controller
         $validated = $request->validate([
             'employee_id' => ['required', Rule::exists('employees', 'id')->whereIn('entity_id', $companyIds)],
             'roster_date' => ['required', 'date'],
-            'shift_template_id' => ['nullable', 'exists:shift_templates,id'],
+            'shift_template_id' => ['nullable', Rule::exists('shift_templates', 'id')->where('is_active', true)],
             'shift_name' => ['required', 'string', 'max:100'],
             'shift_start' => ['nullable', 'date_format:H:i,H:i:s'],
             'shift_end' => ['nullable', 'date_format:H:i,H:i:s'],

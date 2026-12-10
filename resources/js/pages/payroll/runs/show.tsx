@@ -10,6 +10,7 @@ import {
     Info,
     Landmark,
     Plus,
+    Printer,
     RotateCcw,
     Search,
     ShieldCheck,
@@ -155,6 +156,11 @@ export default function PayrollRunPage({ run, checks, payslips, totals, remittan
                                 </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
+                                <DropdownMenuItem asChild>
+                                    <a href={`${PAYROLL_URL}/${run.id}/sheet`} target="_blank" rel="noreferrer">
+                                        <Printer className="size-4" /> Payroll sheet (Print / PDF)
+                                    </a>
+                                </DropdownMenuItem>
                                 <DropdownMenuItem asChild>
                                     <a href={`${PAYROLL_URL}/${run.id}/export/register`}>
                                         <FileSpreadsheet className="size-4" /> Payroll register (CSV)

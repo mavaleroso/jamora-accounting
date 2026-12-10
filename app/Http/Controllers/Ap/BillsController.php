@@ -103,7 +103,7 @@ class BillsController extends Controller
         $entityId = app(EntityContext::class)->id();
 
         $data = $request->validate([
-            'vendor_id' => ['required', 'integer', 'exists:vendors,id'],
+            'vendor_id' => ['required', 'integer', Rule::exists('vendors', 'id')->where('is_active', true)],
             'bill_no' => ['required', 'string', 'max:100', Rule::unique('bills', 'bill_no')->where('entity_id', $entityId)],
             'vendor_invoice_no' => ['nullable', 'string', 'max:100'],
             'bill_date' => ['required', 'date'],
@@ -115,7 +115,7 @@ class BillsController extends Controller
             'lines.*.description' => ['required', 'string', 'max:255'],
             'lines.*.account_id' => ['required', 'integer', 'exists:accounts,id'],
             'lines.*.amount' => ['required', 'numeric', 'gt:0'],
-            'lines.*.tax_code_id' => ['nullable', 'integer', 'exists:tax_codes,id'],
+            'lines.*.tax_code_id' => ['nullable', 'integer', Rule::exists('tax_codes', 'id')->where('is_active', true)],
         ], [], ['lines.*.account_id' => 'expense account', 'lines.*.description' => 'description', 'lines.*.amount' => 'amount']);
 
         // Same supplier invoice entered twice is the most common AP error.

@@ -133,7 +133,7 @@ export default function Users({ users, totalUsers, pageSize, currentPage, search
                             />
                         }
                     >
-                        <TableSearch value={search} onSearch={(value) => apply({ search: value })} placeholder="Search name, username, email, position" className="lg:w-80" />
+                        <TableSearch value={search} onSearch={(value) => apply({ search: value })} placeholder="Search name, username, email" className="lg:w-80" />
                         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
                             <Select value={filters.role ?? ALL} onValueChange={(v) => apply({ role: v === ALL ? null : v })}>
                                 <SelectTrigger className={cn('h-9 w-full sm:w-48', filters.role && 'border-primary/50')} aria-label="Filter by role">
@@ -208,7 +208,6 @@ export default function Users({ users, totalUsers, pageSize, currentPage, search
                                     </>
                                 ),
                             },
-                            { id: 'position', header: 'Position', minScreen: 'lg', className: 'max-w-48 truncate text-muted-foreground', cell: (user) => user.position || '—' },
                             {
                                 id: 'status',
                                 header: 'Status',
@@ -264,7 +263,6 @@ export default function Users({ users, totalUsers, pageSize, currentPage, search
                                     </span>
                                     <span className="block truncate text-xs text-muted-foreground">
                                         @{user.username}
-                                        {user.position && ` · ${user.position}`}
                                     </span>
                                     <span className="flex flex-wrap items-center gap-1.5">
                                         <RoleBadge role={user.roles?.[0]} />

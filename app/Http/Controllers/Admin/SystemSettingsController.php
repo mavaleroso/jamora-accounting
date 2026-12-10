@@ -53,11 +53,17 @@ class SystemSettingsController extends Controller
                 // Waiting across every company, so the owner sees what switching off leaves behind.
                 'pending_count' => JournalEntry::query()->withoutGlobalScope('entity')->where('status', 'pending')->where('source_system', '!=', 'manual')->count(),
             ],
+            'payroll' => [
+                'contribution_schedule' => $this->settings->payrollContributionSchedule(),
+                'philhealth_mode' => $this->settings->payrollPhilhealthMode(),
+                'philhealth_fixed_share' => (float) config('people.statutory.philhealth.fixed_share', 250.00),
+            ],
             'today' => now('Asia/Manila')->toDateString(),
             'lastChange' => [
                 'overtime' => $this->lastChange('overtime.'),
                 'leave' => $this->lastChange('leave.'),
                 'accounting' => $this->lastChange('accounting.'),
+                'payroll' => $this->lastChange('payroll.'),
             ],
         ]);
     }
@@ -133,6 +139,23 @@ class SystemSettingsController extends Controller
             (bool) $validated['approve_source_documents'] => 'Entries from source documents now wait for approval before they reach the ledger.',
             default => 'Entries from source documents now post as soon as they are recorded. Entries already waiting still need approval.',
         });
+    }
+
+    public function updatePayroll(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'contribution_schedule' => ['required', 'string', Rule::in(['second_cutoff', 'split'])],
+            'philhealth_mode' => ['required', 'string', Rule::in(['fixed_250', 'statutory_5pct'])],
+        ]);
+
+        $changed = $this->settings->put([
+            'payroll.contribution_schedule' => $validated['contribution_schedule'],
+            'payroll.philhealth_mode' => $validated['philhealth_mode'],
+        ], $request->user()?->id);
+
+        return back()->with('status', $changed === []
+            ? 'Payroll settings saved. Nothing changed.'
+            : 'Payroll settings saved. Recompute any open draft payroll runs to apply the updated rules.');
     }
 
     /**

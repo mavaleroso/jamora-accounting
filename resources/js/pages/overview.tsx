@@ -658,8 +658,11 @@ function ModuleBentoGrid({ modules }: { modules?: VisibleModule[] }) {
         );
     }
 
-    const operationalModules = modules.filter((m) => m.group.title !== 'Setup');
-    const setupModule = modules.find((m) => m.group.title === 'Setup');
+    const directoryTitles = new Set(['Libraries', 'Setup']);
+    const operationalModules = modules.filter((m) => !directoryTitles.has(m.group.title));
+    const directoryModules = modules.filter((m) => directoryTitles.has(m.group.title));
+    const directoryMetrics = directoryModules.flatMap((m) => m.metrics);
+    const DirectoryIcon = directoryModules[0]?.group.icon;
 
     return (
         <div className="space-y-6">
@@ -713,17 +716,17 @@ function ModuleBentoGrid({ modules }: { modules?: VisibleModule[] }) {
                 </section>
             )}
 
-            {setupModule && setupModule.metrics.length > 0 && (
+            {directoryMetrics.length > 0 && DirectoryIcon && (
                 <section aria-labelledby="setup-heading" className="space-y-3">
                     <div className="flex items-center gap-2">
-                        <setupModule.group.icon className="text-muted-foreground size-3.5" />
+                        <DirectoryIcon className="text-muted-foreground size-3.5" />
                         <h2 id="setup-heading" className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
-                            System &amp; Reference Directory
+                            Libraries &amp; Setup
                         </h2>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7">
-                        {setupModule.metrics.map((metric) => {
+                        {directoryMetrics.map((metric) => {
                             const Icon = metricIcon(metric);
                             const tile = (
                                 <div

@@ -31,6 +31,7 @@ class ShiftsController extends Controller
         $entityId = $entityContext->id();
 
         $shifts = ShiftTemplate::query()
+            ->with('updater:id,firstname,lastname,username,avatar')
             ->withCount(['employees', 'rosters'])
             ->orderByDesc('is_default')
             ->orderByDesc('is_active')
@@ -38,7 +39,13 @@ class ShiftsController extends Controller
             ->orderBy('name')
             ->get()
             ->map(fn (ShiftTemplate $s) => [
-                ...$s->only(['id', 'code', 'name', 'start_time', 'end_time', 'break_minutes', 'grace_minutes', 'color', 'is_active', 'is_default']),
+                ...$s->only(['id', 'code', 'name', 'start_time', 'end_time', 'break_minutes', 'grace_minutes', 'color', 'is_active', 'is_default', 'created_at', 'updated_at']),
+                'updater' => $s->updater ? [
+                    'id' => $s->updater->id,
+                    'name' => $s->updater->name,
+                    'username' => $s->updater->username,
+                    'avatar' => $s->updater->avatar,
+                ] : null,
                 'net_hours' => $s->net_hours,
                 'employees_count' => $s->employees_count,
                 'rosters_count' => $s->rosters_count,

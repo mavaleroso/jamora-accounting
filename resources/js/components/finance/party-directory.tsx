@@ -5,6 +5,7 @@ import { formatAmount } from '@/components/finance/format';
 import { PageBody, PageHeader } from '@/components/finance/page-header';
 import { Paginator, type Paginated } from '@/components/finance/paginator';
 import InputError from '@/components/input-error';
+import { UpdatedByAvatar, formatLibraryTimestamp, type LibraryAuditFields } from '@/components/library-audit-columns';
 import { StatCard, StatGrid } from '@/components/stat-card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -20,7 +21,7 @@ import { Link, router, useForm } from '@inertiajs/react';
 import { CircleDollarSignIcon, MoreHorizontalIcon, PlusIcon, UserCheckIcon, UsersIcon, WalletIcon } from 'lucide-react';
 import { useState } from 'react';
 
-export type Party = {
+export type Party = LibraryAuditFields & {
     id: number;
     code: string;
     name: string;
@@ -56,6 +57,25 @@ type Props = {
 export function PartyDirectory({ config, parties, filters, summary }: Props) {
     const [editing, setEditing] = useState<Party | 'new' | null>(null);
     const [deleting, setDeleting] = useState<Party | null>(null);
+    const [togglingId, setTogglingId] = useState<number | null>(null);
+
+    const toggleStatus = (p: Party, next: boolean) => {
+        setTogglingId(p.id);
+        router.put(
+            `${config.baseUrl}/${p.id}`,
+            {
+                code: p.code,
+                name: p.name,
+                ...(config.types ? { type: p.type ?? config.types[0]?.value } : {}),
+                tin: p.tin,
+                email: p.email,
+                phone: p.phone,
+                address: p.address,
+                is_active: next,
+            },
+            { preserveScroll: true, onFinish: () => setTogglingId(null) },
+        );
+    };
 
     const selects: FilterSelect[] = [
         ...(config.types ? [{ key: 'type', label: 'Types', options: config.types }] : []),
@@ -163,7 +183,41 @@ export function PartyDirectory({ config, parties, filters, summary }: Props) {
                                 </>
                             ),
                         },
-                        { id: 'status', header: 'Status', cell: (p) => <Badge variant={p.is_active ? 'secondary' : 'outline'}>{p.is_active ? 'Active' : 'Inactive'}</Badge> },
+                        {
+                            id: 'status',
+                            header: 'Status',
+                            cell: (p) => (
+                                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                    <Switch
+                                        checked={p.is_active}
+                                        disabled={togglingId === p.id}
+                                        onCheckedChange={(checked) => toggleStatus(p, checked)}
+                                        aria-label={`Toggle status for ${p.name}`}
+                                    />
+                                    <span className="text-muted-foreground text-xs">{p.is_active ? 'Active' : 'Inactive'}</span>
+                                </div>
+                            ),
+                        },
+                        {
+                            id: 'updater',
+                            header: 'Updated by',
+                            minScreen: 'lg',
+                            cell: (p) => <UpdatedByAvatar user={p.updater ?? p.creator} />,
+                        },
+                        {
+                            id: 'created_at',
+                            header: 'Created',
+                            minScreen: 'xl',
+                            className: 'whitespace-nowrap text-xs text-muted-foreground tabular-nums',
+                            cell: (p) => formatLibraryTimestamp(p.created_at),
+                        },
+                        {
+                            id: 'updated_at',
+                            header: 'Updated',
+                            minScreen: 'xl',
+                            className: 'whitespace-nowrap text-xs text-muted-foreground tabular-nums',
+                            cell: (p) => formatLibraryTimestamp(p.updated_at),
+                        },
                         {
                             id: 'balance',
                             header: config.balanceLabel,

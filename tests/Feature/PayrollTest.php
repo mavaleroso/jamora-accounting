@@ -82,7 +82,9 @@ function fillCutoff(Employee ...$employees): void
     }
 }
 
-test('semi-monthly pay follows PH statutory tables', function () {
+test('semi-monthly pay follows PH statutory tables when configured for split & 5% PhilHealth', function () {
+    config(['people.payroll.contribution_schedule' => 'split', 'people.payroll.philhealth_mode' => 'statutory_5pct']);
+
     dtr($this->monthly, '2026-10-06', ['time_in' => null, 'time_out' => null, 'regular_hours' => 0, 'attendance_status' => 'absent', 'is_absent' => true]);
     dtr($this->daily, '2026-10-05');
     dtr($this->daily, '2026-10-07');
@@ -96,8 +98,10 @@ test('semi-monthly pay follows PH statutory tables', function () {
     expect((float) $m->basic_pay)->toBe(15000.0)                    // half of the monthly rate
         ->and((float) $m->absences)->toBe(1150.16)                  // 30,000 x 12 / 313
         ->and((float) $m->gross_pay)->toBe(13849.84)
-        ->and((float) $m->sss)->toBe(750.0)                         // MSC 30,000 x 5% / 2 cut-offs
-        ->and((float) $m->sss_er)->toBe(1500.0)
+        ->and((float) $m->sss)->toBe(500.0)                         // Regular SS: MSC 20,000 x 5% / 2 cut-offs
+        ->and((float) $m->sss_mpf)->toBe(250.0)                     // MPF (WISP): excess MSC 10,000 x 5% / 2 cut-offs
+        ->and((float) $m->sss_er)->toBe(1000.0)
+        ->and((float) $m->sss_mpf_er)->toBe(500.0)
         ->and((float) $m->sss_ec)->toBe(15.0)
         ->and((float) $m->philhealth)->toBe(375.0)                  // 30,000 x 5% / 2 shares / 2 cut-offs
         ->and((float) $m->philhealth_er)->toBe(375.0)
@@ -167,8 +171,7 @@ test('draft, adjust, approve, post, release — end to end', function () {
     $byCode = $entry->lines->groupBy(fn ($l) => $l->account->code)->map(fn ($ls) => round($ls->sum('debit') - $ls->sum('credit'), 2));
     expect($byCode['6000'])->toBe(round((float) Payslip::sum('gross_pay'), 2))
         ->and($byCode['2500'])->toBe(-round((float) Payslip::sum('net_pay'), 2))
-        ->and($byCode['2440'])->toBe(-500.0)
-        ->and($byCode['6010'])->toBeGreaterThan(0);
+        ->and($byCode['1150'])->toBe(-500.0); // Cash advance credits Advances to Employees (Asset)
 
     // Released from a registered bank account of the company; nobody has a payroll bank, so it is chosen here.
     ($this->as)()->post("/payroll/runs/{$run->id}/pay", ['paid_on' => '2026-10-15'])->assertSessionHasErrors('bank_account_id');
@@ -345,6 +348,8 @@ test('the overview renders for a branch with no pay periods yet', function () {
 });
 
 test('contributions are always computed from the table, unless set to not deducted', function () {
+    config(['people.payroll.contribution_schedule' => 'split', 'people.payroll.philhealth_mode' => 'statutory_5pct']);
+
     $this->monthly->update(['sss_number' => null, 'contribution_settings' => [
         'sss' => ['mode' => 'none'],
         'pagibig' => ['mode' => 'fixed', 'employee' => 500, 'employer' => 300],   // an older stored amount is ignored

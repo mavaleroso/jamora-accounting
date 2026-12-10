@@ -12,6 +12,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Combobox } from '@/components/ui/combobox';
+import { DatePicker } from '@/components/ui/date-picker';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -101,7 +102,10 @@ const STATUS_OPTIONS = [
 ];
 
 /** Status pills, worded the way a timekeeper reads them. */
-const STATUS_PILL: Record<DtrRow['status'] | 'working', { label: string; icon: LucideIcon; className: string }> = {
+const STATUS_PILL: Record<
+    DtrRow['status'] | 'working' | 'on_leave' | 'absent' | 'holiday' | 'rest_day' | 'not_clocked_in',
+    { label: string; icon: LucideIcon; className: string }
+> = {
     open: { label: 'Unapproved', icon: Clock, className: 'border-border bg-muted text-muted-foreground' },
     working: {
         label: 'In progress',
@@ -123,7 +127,34 @@ const STATUS_PILL: Record<DtrRow['status'] | 'working', { label: string; icon: L
         icon: Lock,
         className: 'border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-300',
     },
+    on_leave: {
+        label: 'On leave',
+        icon: CalendarClock,
+        className: 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/50 dark:text-violet-300',
+    },
+    absent: {
+        label: 'Absent',
+        icon: X,
+        className: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300',
+    },
+    holiday: {
+        label: 'Holiday',
+        icon: CalendarClock,
+        className: 'border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/50 dark:text-violet-300',
+    },
+    rest_day: {
+        label: 'Rest day',
+        icon: Clock,
+        className: 'border-border bg-muted text-muted-foreground',
+    },
+    not_clocked_in: {
+        label: 'Not clocked in',
+        icon: Clock,
+        className: 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300',
+    },
 };
+
+const NON_PUNCH_ATTENDANCE = new Set(['on_leave', 'absent', 'holiday', 'rest_day']);
 
 /** A day can be approved when it has both punches, or a pending correction that may supply them. */
 const canApproveDay = (e: DtrRow) => (e.status === 'open' || !!e.pending_correction) && (e.attendance_status !== 'incomplete' || !!e.pending_correction);
@@ -155,6 +186,7 @@ export function Timesheets({
     const [selectedStaff, setSelectedStaff] = React.useState<number[]>([]);
     const [busy, setBusy] = React.useState(false);
     const [confirm, setConfirm] = React.useState<Confirm>(null);
+    const [customRange, setCustomRange] = React.useState(false);
     const options = React.useMemo(() => periodOptions(periods, today), [periods, today]);
     const periodIndex = options.findIndex((p) => p.from === filters.date_from && p.to === filters.date_to);
     const activePeriod = periodIndex >= 0 ? options[periodIndex].id : CUSTOM;
@@ -277,20 +309,28 @@ export function Timesheets({
             {/* Filters, labelled, with the primary action on the right */}
             <div className="flex flex-wrap items-end gap-3">
                 <Field label="Date range">
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                         <Button
                             variant="outline"
                             size="icon"
                             className="size-9"
                             disabled={periodIndex < 0 || periodIndex >= options.length - 1}
-                            onClick={() => stepPeriod(1)}
+                            onClick={() => {
+                                setCustomRange(false);
+                                stepPeriod(1);
+                            }}
                             aria-label="Previous pay period"
                         >
                             <ChevronLeft className="size-4" />
                         </Button>
                         <Select
-                            value={activePeriod}
+                            value={customRange ? CUSTOM : activePeriod}
                             onValueChange={(v) => {
+                                if (v === CUSTOM) {
+                                    setCustomRange(true);
+                                    return;
+                                }
+                                setCustomRange(false);
                                 const p = options.find((o) => o.id === v);
                                 if (p) onFilter({ date_from: p.from, date_to: p.to });
                             }}
@@ -305,7 +345,7 @@ export function Timesheets({
                                         {p.current && <span className="text-muted-foreground"> · current</span>}
                                     </SelectItem>
                                 ))}
-                                {activePeriod === CUSTOM && <SelectItem value={CUSTOM}>Custom range</SelectItem>}
+                                <SelectItem value={CUSTOM}>Custom range</SelectItem>
                             </SelectContent>
                         </Select>
                         <Button
@@ -313,27 +353,33 @@ export function Timesheets({
                             size="icon"
                             className="size-9"
                             disabled={periodIndex <= 0}
-                            onClick={() => stepPeriod(-1)}
+                            onClick={() => {
+                                setCustomRange(false);
+                                stepPeriod(-1);
+                            }}
                             aria-label="Next pay period"
                         >
                             <ChevronRight className="size-4" />
                         </Button>
-                        {activePeriod === CUSTOM && (
+                        {(customRange || activePeriod === CUSTOM) && (
                             <>
-                                <Input
-                                    type="date"
+                                <DatePicker
                                     value={filters.date_from}
-                                    onChange={(e) => e.target.value && onFilter({ date_from: e.target.value })}
-                                    className="ml-1 h-9 w-[140px]"
-                                    aria-label="From"
+                                    onChange={(v) => v && onFilter({ date_from: v })}
+                                    max={today}
+                                    clearable={false}
+                                    placeholder="From date"
+                                    className="h-9 w-[155px]"
                                 />
                                 <span className="text-muted-foreground text-xs">to</span>
-                                <Input
-                                    type="date"
-                                    value={filters.date_to}
-                                    onChange={(e) => e.target.value && onFilter({ date_to: e.target.value })}
-                                    className="h-9 w-[140px]"
-                                    aria-label="To"
+                                <DatePicker
+                                    value={filters.date_to > today ? today : filters.date_to}
+                                    onChange={(v) => v && onFilter({ date_to: v })}
+                                    min={filters.date_from}
+                                    max={today}
+                                    clearable={false}
+                                    placeholder="To date"
+                                    className="h-9 w-[155px]"
                                 />
                             </>
                         )}
@@ -424,6 +470,8 @@ export function Timesheets({
             ) : (
                 <TimeEntries
                     entries={entries}
+                    employees={employees}
+                    filters={filters}
                     companies={companies}
                     perspective={perspective}
                     today={today}
@@ -961,6 +1009,8 @@ type RowActions = {
 
 function TimeEntries({
     entries,
+    employees,
+    filters,
     companies,
     perspective,
     today,
@@ -973,6 +1023,8 @@ function TimeEntries({
     ...actions
 }: {
     entries: Paginated<DtrRow>;
+    employees: Person[];
+    filters: Filters;
     companies: Company[];
     perspective: Perspective;
     today: string;
@@ -984,14 +1036,33 @@ function TimeEntries({
     onApproveDay: (ids: number[]) => void;
 } & RowActions) {
     const { canManage, canViewTeam } = perspective;
-    const [collapsed, setCollapsed] = React.useState<string[]>([]);
+    const [expanded, setExpanded] = React.useState<string[]>([today]);
     const [sort, setSort] = React.useState<{ key: 'name' | 'company' | 'time' | 'hours'; dir: SortDir }>({ key: 'time', dir: 'desc' });
     const toggleSort = (key: typeof sort.key) =>
         setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
 
+    // Active employees who have not clocked in yet today (shown under Today when viewing all statuses on page 1).
+    const includeMissingToday =
+        canViewTeam &&
+        entries.current_page === 1 &&
+        filters.status === ALL &&
+        today >= filters.date_from &&
+        today <= filters.date_to;
+
+    const missingToday = React.useMemo(() => {
+        if (!includeMissingToday) return [] as Person[];
+        const presentIds = new Set(entries.data.filter((e) => e.work_date === today).map((e) => e.employee_id));
+        return employees
+            .filter((emp) => (!filters.employee_id || emp.id === filters.employee_id) && !presentIds.has(emp.id))
+            .sort((a, b) => fullName(a).localeCompare(fullName(b)));
+    }, [includeMissingToday, entries.data, employees, filters.employee_id, today]);
+
     // Days in the order the server sends them; entries sorted within each day.
     const groups = React.useMemo(() => {
         const byDay = new Map<string, DtrRow[]>();
+        if (includeMissingToday && missingToday.length > 0) {
+            byDay.set(today, []);
+        }
         entries.data.forEach((e) => byDay.set(e.work_date, [...(byDay.get(e.work_date) ?? []), e]));
         const value = (e: DtrRow) =>
             sort.key === 'name'
@@ -1007,10 +1078,11 @@ function TimeEntries({
                 const [x, y] = [value(a), value(b)];
                 return (x < y ? -1 : x > y ? 1 : 0) * (sort.dir === 'asc' ? 1 : -1);
             }),
+            missing: date === today ? missingToday : [],
         }));
-    }, [entries.data, sort]);
+    }, [entries.data, sort, includeMissingToday, missingToday, today]);
 
-    const columns = 6 + (canManage ? 1 : 0) + (canViewTeam ? 2 : 0);
+    const columns = 9 + (canManage ? 1 : 0) + (canViewTeam ? 2 : 0);
     const toggleIds = (ids: number[], on: boolean) => onSelect(on ? [...new Set([...selected, ...ids])] : selected.filter((id) => !ids.includes(id)));
 
     return (
@@ -1037,7 +1109,10 @@ function TimeEntries({
                                     />
                                 </>
                             )}
-                            <SortHead label="Time" active={sort.key === 'time'} dir={sort.dir} onSort={() => toggleSort('time')} />
+                            <SortHead label="Check-in" active={sort.key === 'time'} dir={sort.dir} onSort={() => toggleSort('time')} />
+                            <TableHead>Break-out</TableHead>
+                            <TableHead>Break-in</TableHead>
+                            <TableHead>Check-out</TableHead>
                             <SortHead label="Hours" active={sort.key === 'hours'} dir={sort.dir} onSort={() => toggleSort('hours')} />
                             <TableHead>Details</TableHead>
                             <TableHead className="min-w-[220px]">Notes</TableHead>
@@ -1057,10 +1132,11 @@ function TimeEntries({
                                 </TableCell>
                             </TableRow>
                         ) : (
-                            groups.map(({ date, rows }) => {
-                                const open = !collapsed.includes(date);
+                            groups.map(({ date, rows, missing }) => {
+                                const open = expanded.includes(date);
                                 const ready = rows.filter(bulkReady).map((e) => e.id);
                                 const unapproved = rows.filter((e) => e.status === 'open').length;
+                                const totalForDay = rows.length + missing.length;
                                 const allOn = ready.length > 0 && ready.every((id) => selected.includes(id));
                                 return (
                                     <React.Fragment key={date}>
@@ -1079,7 +1155,7 @@ function TimeEntries({
                                                 <div className="flex items-center justify-between gap-3">
                                                     <button
                                                         type="button"
-                                                        onClick={() => setCollapsed((c) => (open ? [...c, date] : c.filter((d) => d !== date)))}
+                                                        onClick={() => setExpanded((c) => (open ? c.filter((d) => d !== date) : [...c, date]))}
                                                         className="inline-flex items-center gap-1.5 text-sm font-semibold"
                                                         aria-expanded={open}
                                                     >
@@ -1087,10 +1163,13 @@ function TimeEntries({
                                                         {date === today ? 'Today, ' : ''}
                                                         {fmtDate(date, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' })}
                                                         <span className="text-muted-foreground ml-2 text-xs font-normal">
-                                                            {rows.length} {rows.length === 1 ? 'entry' : 'entries'} ·{' '}
+                                                            {totalForDay} {totalForDay === 1 ? 'employee' : 'employees'} ·{' '}
                                                             {hours(rows.reduce((t, e) => t + dayHours(e), 0))} h
                                                             {unapproved > 0 && (
                                                                 <span className="text-amber-600 dark:text-amber-400"> · {unapproved} unapproved</span>
+                                                            )}
+                                                            {missing.length > 0 && (
+                                                                <span className="text-muted-foreground"> · {missing.length} not clocked in</span>
                                                             )}
                                                         </span>
                                                     </button>
@@ -1120,6 +1199,61 @@ function TimeEntries({
                                                     onToggle={(on) => toggleIds([e.id], on)}
                                                     {...actions}
                                                 />
+                                            ))}
+                                        {open &&
+                                            missing.map((emp) => (
+                                                <TableRow key={`missing-${emp.id}`} className="bg-muted/15">
+                                                    {canManage && <TableCell className="pl-4" />}
+                                                    {canViewTeam && (
+                                                        <>
+                                                            <TableCell>
+                                                                <div className="flex items-center gap-2.5">
+                                                                    <PersonAvatar
+                                                                        src={emp.avatar_url}
+                                                                        seed={emp.employee_code}
+                                                                        name={fullName(emp)}
+                                                                        className="size-8 shrink-0"
+                                                                    />
+                                                                    <div className="min-w-0">
+                                                                        <p className="truncate text-sm font-medium">{fullName(emp)}</p>
+                                                                        {emp.position && (
+                                                                            <p className="text-muted-foreground truncate text-xs">{emp.position}</p>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            </TableCell>
+                                                            <TableCell className="text-sm whitespace-nowrap">
+                                                                {emp.entity ? (
+                                                                    <span className="inline-flex items-center gap-2">
+                                                                        <span
+                                                                            className={cn(
+                                                                                'size-2 shrink-0 rounded-full',
+                                                                                companyDot(companies, emp.entity_id ?? emp.entity.id),
+                                                                            )}
+                                                                            aria-hidden
+                                                                        />
+                                                                        {emp.entity.name}
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-muted-foreground">—</span>
+                                                                )}
+                                                            </TableCell>
+                                                        </>
+                                                    )}
+                                                    <TableCell className="text-muted-foreground text-sm">—</TableCell>
+                                                    <TableCell className="text-muted-foreground text-sm">—</TableCell>
+                                                    <TableCell className="text-muted-foreground text-sm">—</TableCell>
+                                                    <TableCell className="text-muted-foreground text-sm">—</TableCell>
+                                                    <TableCell className="text-muted-foreground text-sm">—</TableCell>
+                                                    <TableCell className="text-muted-foreground text-sm">—</TableCell>
+                                                    <TableCell className="text-muted-foreground/60 text-sm">—</TableCell>
+                                                    <TableCell>
+                                                        <StatusPill status="not_clocked_in" />
+                                                    </TableCell>
+                                                    <TableCell className="pr-4 text-right whitespace-nowrap">
+                                                        <span className="text-muted-foreground text-xs">No punch yet</span>
+                                                    </TableCell>
+                                                </TableRow>
                                             ))}
                                     </React.Fragment>
                                 );
@@ -1197,9 +1331,54 @@ function EntryRow({
                 </>
             )}
             <TableCell className="text-sm whitespace-nowrap tabular-nums">
-                <span className={cn(fix && 'line-through opacity-60')}>
-                    {e.time_in ? fmtTime(e.time_in) : <span className="text-rose-600 dark:text-rose-400">Missing</span>}
-                    {' - '}
+                <span className={cn(fix?.requested_time_in && 'line-through opacity-60')}>
+                    {e.time_in ? (
+                        fmtTime(e.time_in)
+                    ) : NON_PUNCH_ATTENDANCE.has(e.attendance_status) ? (
+                        <span className="text-muted-foreground">—</span>
+                    ) : (
+                        <span className="text-rose-600 dark:text-rose-400">Missing</span>
+                    )}
+                </span>
+                {fix?.requested_time_in && (
+                    <div className="text-xs font-medium text-sky-700 dark:text-sky-300" title={`Correction: “${fix.reason}”`}>
+                        → {fmtTime(fix.requested_time_in)}
+                    </div>
+                )}
+                {e.day_type !== 'regular' && (
+                    <div className="mt-0.5 flex items-center gap-1 text-[11px] text-violet-700 dark:text-violet-300">
+                        <CalendarClock className="size-3 shrink-0" /> {DAY_TYPE[e.day_type] ?? e.day_type}
+                    </div>
+                )}
+            </TableCell>
+            <TableCell className="text-sm whitespace-nowrap tabular-nums">
+                {e.break_out ? (
+                    <span className={cn(fix?.requested_break_out && 'line-through opacity-60')}>{fmtTime(e.break_out)}</span>
+                ) : (
+                    <span className="text-muted-foreground">—</span>
+                )}
+                {fix?.requested_break_out && (
+                    <div className="text-xs font-medium text-sky-700 dark:text-sky-300" title={`Correction: “${fix.reason}”`}>
+                        → {fmtTime(fix.requested_break_out)}
+                    </div>
+                )}
+            </TableCell>
+            <TableCell className="text-sm whitespace-nowrap tabular-nums">
+                {e.break_in ? (
+                    <span className={cn(fix?.requested_break_in && 'line-through opacity-60')}>{fmtTime(e.break_in)}</span>
+                ) : e.work_date === today && e.break_out && !e.time_out ? (
+                    <span className="text-sky-700 dark:text-sky-300">on break</span>
+                ) : (
+                    <span className="text-muted-foreground">—</span>
+                )}
+                {fix?.requested_break_in && (
+                    <div className="text-xs font-medium text-sky-700 dark:text-sky-300" title={`Correction: “${fix.reason}”`}>
+                        → {fmtTime(fix.requested_break_in)}
+                    </div>
+                )}
+            </TableCell>
+            <TableCell className="text-sm whitespace-nowrap tabular-nums">
+                <span className={cn(fix?.requested_time_out && 'line-through opacity-60')}>
                     {e.time_out ? (
                         fmtTime(e.time_out)
                     ) : working ? (
@@ -1207,17 +1386,12 @@ function EntryRow({
                     ) : incomplete ? (
                         <span className="text-rose-600 dark:text-rose-400">Missing</span>
                     ) : (
-                        '—'
+                        <span className="text-muted-foreground">—</span>
                     )}
                 </span>
-                {fix && (fix.requested_time_in || fix.requested_time_out) && (
+                {fix?.requested_time_out && (
                     <div className="text-xs font-medium text-sky-700 dark:text-sky-300" title={`Correction: “${fix.reason}”`}>
-                        → {fmtTime(fix.requested_time_in ?? e.time_in)} - {fmtTime(fix.requested_time_out ?? e.time_out)}
-                    </div>
-                )}
-                {e.day_type !== 'regular' && (
-                    <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-violet-700 dark:text-violet-300">
-                        <CalendarClock className="size-3" /> {DAY_TYPE[e.day_type] ?? e.day_type}
+                        → {fmtTime(fix.requested_time_out)}
                     </div>
                 )}
             </TableCell>
@@ -1270,10 +1444,15 @@ function EntryRow({
                 )}
             </TableCell>
             <TableCell>
-                <StatusPill
-                    status={working && e.status === 'open' ? 'working' : e.status}
-                    title={e.approver ? `${STATUS_PILL[e.status].label} by ${e.approver.firstname} ${e.approver.lastname}` : undefined}
-                />
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {NON_PUNCH_ATTENDANCE.has(e.attendance_status) && (
+                        <StatusPill status={e.attendance_status as 'on_leave' | 'absent' | 'holiday' | 'rest_day'} />
+                    )}
+                    <StatusPill
+                        status={working && e.status === 'open' ? 'working' : e.status}
+                        title={e.approver ? `${STATUS_PILL[e.status].label} by ${e.approver.firstname} ${e.approver.lastname}` : undefined}
+                    />
+                </div>
             </TableCell>
             <TableCell className="pr-4 text-right whitespace-nowrap">
                 {locked ? (

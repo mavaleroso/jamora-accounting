@@ -37,7 +37,6 @@ const FIELD_LABELS: Record<string, string> = {
     birthdate: 'Birthdate',
     contact_number: 'Contact number',
     address: 'Address',
-    position: 'Position',
     date_started: 'Date started',
     role: 'Role',
     permissions: 'Permissions',
@@ -251,7 +250,6 @@ function UserForm({ user, errors, roles, permissions, modules, onDone, onCancel 
                     </Group>
 
                     <Group title="Employment">
-                        {field('position', 'Position', { defaultValue: user?.position ?? '', placeholder: 'e.g. Accountant', required: true, className: 'sm:col-span-2' })}
                         <div className="space-y-1.5">
                             <Label htmlFor="user-date-started">
                                 Date started<span className="text-destructive"> *</span>

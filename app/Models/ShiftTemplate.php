@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToEntity;
+use App\Models\Concerns\TracksCreator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -13,11 +14,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class ShiftTemplate extends Model
 {
-    use BelongsToEntity;
+    use BelongsToEntity, TracksCreator;
 
     protected $fillable = [
         'entity_id', 'code', 'name', 'start_time', 'end_time',
-        'break_minutes', 'grace_minutes', 'color', 'is_active', 'is_default',
+        'break_minutes', 'grace_minutes', 'color', 'is_active', 'is_default', 'created_by', 'updated_by',
     ];
 
     protected function casts(): array

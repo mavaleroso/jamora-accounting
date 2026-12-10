@@ -108,15 +108,18 @@ return [
             'msc_min' => 5000,
             'msc_max' => 35000,
             'msc_step' => 500,
+            'mpf_threshold' => 20000, // MSC above 20,000 goes to Mandatory Provident Fund (MPF / WISP)
             'ec_low' => 10,         // employer EC when MSC < 15,000
             'ec_high' => 30,        // employer EC when MSC >= 15,000
             'ec_threshold' => 15000,
         ],
         // PhilHealth (UHC Act): 5% premium, shared equally; floor 10,000 / ceiling 100,000.
+        // fixed_share is used when payroll.philhealth_mode = 'fixed_250' (actual Jamora payroll practice).
         'philhealth' => [
             'rate' => 0.05,
             'floor' => 10000,
             'ceiling' => 100000,
+            'fixed_share' => 250.00,
         ],
         // Pag-IBIG (HDMF Circular 460): 2% EE / 2% ER, max fund salary 10,000; EE 1% when salary <= 1,500.
         'pagibig' => [
@@ -133,8 +136,14 @@ return [
     */
     'payroll' => [
         // How the monthly SSS / PhilHealth / Pag-IBIG contribution is deducted on a semi-monthly payroll:
-        // "split" = half on each cut-off; "second_cutoff" = all on the 16th–end cut-off. Company policy.
-        'contribution_schedule' => 'split',
+        // "second_cutoff" = all on the 16th–end cut-off (actual company payroll); "split" = half on each cut-off.
+        // Default only; the owner can change it in Admin > System Settings.
+        'contribution_schedule' => 'second_cutoff',
+
+        // How PhilHealth employee/employer shares are computed:
+        // "fixed_250" = flat ₱250 EE / ₱250 ER (actual company payroll); "statutory_5pct" = 5% of monthly basic shared equally.
+        // Default only; the owner can change it in Admin > System Settings.
+        'philhealth_mode' => 'fixed_250',
 
         // Statutory minimum wage (daily) of the establishment's region. Minimum wage earners are exempt from
         // withholding tax on their SMW, holiday, OT, night differential and hazard pay (RR 11-2018, Sec. 2.78.1(B)(13)).
@@ -175,9 +184,12 @@ return [
             'employer_contributions' => ['code' => '6010', 'name' => 'Employer Statutory Contributions', 'type' => 'Operating Expenses'],
             'benefits_expense' => ['code' => '6020', 'name' => 'Employee Benefits Expense', 'type' => 'Operating Expenses'],
             'sss_payable' => ['code' => '2400', 'name' => 'SSS Payable', 'type' => 'Current Liabilities'],
+            'sss_loans_payable' => ['code' => '2405', 'name' => 'SSS Loans Payable', 'type' => 'Current Liabilities'],
             'philhealth_payable' => ['code' => '2410', 'name' => 'PhilHealth Payable', 'type' => 'Current Liabilities'],
             'pagibig_payable' => ['code' => '2420', 'name' => 'Pag-IBIG Payable', 'type' => 'Current Liabilities'],
+            'pagibig_loans_payable' => ['code' => '2425', 'name' => 'Pag-IBIG Loans Payable', 'type' => 'Current Liabilities'],
             'withholding_tax_payable' => ['code' => '2430', 'name' => 'Withholding Tax Payable', 'type' => 'Current Liabilities'],
+            'employee_advances' => ['code' => '1150', 'name' => 'Advances to Employees', 'type' => 'Current Assets'],
             'other_deductions_payable' => ['code' => '2440', 'name' => 'Other Payroll Deductions Payable', 'type' => 'Current Liabilities'],
             'benefits_payable' => ['code' => '2450', 'name' => 'Employee Benefits Payable', 'type' => 'Current Liabilities'],
             'salaries_payable' => ['code' => '2500', 'name' => 'Salaries Payable', 'type' => 'Current Liabilities'],

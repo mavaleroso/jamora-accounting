@@ -84,7 +84,7 @@ class BillService
      */
     public function withholding(?int $taxCodeId, float $netOfVat): array
     {
-        $code = $taxCodeId ? TaxCode::query()->where('type', WithholdingTax::TYPE)->find($taxCodeId) : null;
+        $code = $taxCodeId ? TaxCode::query()->where('type', WithholdingTax::TYPE)->where('is_active', true)->find($taxCodeId) : null;
         if ($taxCodeId && ! $code) {
             throw ValidationException::withMessages(['ewt_tax_code_id' => 'Choose an expanded withholding tax code from this company\'s Tax Codes.']);
         }

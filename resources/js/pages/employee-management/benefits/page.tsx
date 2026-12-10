@@ -12,6 +12,7 @@ import AppLayout from '@/layouts/app-layout';
 import { hasAnyPermission } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import type { BreadcrumbItem, SharedData } from '@/types';
+import { companyDot, type Company } from '@/pages/libraries/employees/lib';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     AlertTriangle,
@@ -58,6 +59,7 @@ type Props = {
     programs: Program[];
     enrollments: Enrollment[];
     employees: EmployeeRow[];
+    companies?: Company[];
     categories: string[];
 };
 
@@ -73,7 +75,7 @@ const readTab = (): Tab => {
     }
 };
 
-export default function BenefitsAdministrationPage({ today, programs, enrollments, employees, categories }: Props) {
+export default function BenefitsAdministrationPage({ today, programs, enrollments, employees, companies = [], categories }: Props) {
     const { auth } = usePage<SharedData>().props;
     const canManage = hasAnyPermission(auth, ['payroll.manage', 'libraries.employees.manage']);
 
@@ -230,6 +232,7 @@ export default function BenefitsAdministrationPage({ today, programs, enrollment
                     <EnrollmentsView
                         enrollments={enrollments}
                         programs={companyPrograms}
+                        companies={companies}
                         programById={programById}
                         employeeById={employeeById}
                         programFilter={programFilter}
@@ -257,7 +260,7 @@ export default function BenefitsAdministrationPage({ today, programs, enrollment
                     />
                 )}
 
-                {tab === 'statutory' && <StatutoryView employees={employees} programs={statutoryPrograms} />}
+                {tab === 'statutory' && <StatutoryView employees={employees} companies={companies} programs={statutoryPrograms} />}
             </div>
 
             {canManage && (
@@ -342,6 +345,7 @@ const STATUS_FILTERS: { key: 'current' | EnrollmentStatus | 'all'; label: string
 function EnrollmentsView({
     enrollments,
     programs,
+    companies,
     programById,
     employeeById,
     programFilter,
@@ -358,6 +362,7 @@ function EnrollmentsView({
 }: {
     enrollments: Enrollment[];
     programs: Program[];
+    companies: Company[];
     programById: Map<number, Program>;
     employeeById: Map<number, EmployeeRow>;
     programFilter: string;
@@ -373,12 +378,14 @@ function EnrollmentsView({
     onStatus: (e: Enrollment, s: Enrollment['participation_status']) => void;
 }) {
     const [query, setQuery] = React.useState('');
+    const [companyFilter, setCompanyFilter] = React.useState('all');
     const [status, setStatus] = React.useState<(typeof STATUS_FILTERS)[number]['key']>('current');
 
     const rows = enrollments.filter((e) => {
         const emp = employeeById.get(e.employee_id);
         const q = query.trim().toLowerCase();
-        if (q && ![emp?.name, emp?.employee_code, emp?.position].some((v) => v?.toLowerCase().includes(q))) return false;
+        if (q && ![emp?.name, emp?.employee_code, emp?.position, emp?.entity?.name].some((v) => v?.toLowerCase().includes(q))) return false;
+        if (companyFilter !== 'all' && String(emp?.entity_id ?? emp?.entity?.id ?? '') !== companyFilter) return false;
         if (programFilter !== 'all' && String(e.program_id) !== programFilter) return false;
         if (status === 'current') return e.status === 'active' || e.status === 'scheduled';
         return status === 'all' || e.status === status;
@@ -403,6 +410,21 @@ function EnrollmentsView({
                         <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
                         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search employee or position" className="pl-8" />
                     </div>
+                    {companies.length > 1 && (
+                        <Select value={companyFilter} onValueChange={setCompanyFilter}>
+                            <SelectTrigger className="w-full sm:w-48">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="all">All companies</SelectItem>
+                                {companies.map((c) => (
+                                    <SelectItem key={c.id} value={String(c.id)}>
+                                        {c.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    )}
                     <Select value={programFilter} onValueChange={onProgramFilter}>
                         <SelectTrigger className="w-full sm:w-56">
                             <SelectValue />
@@ -463,6 +485,7 @@ function EnrollmentsView({
                         <TableHeader>
                             <TableRow className="bg-muted/40 hover:bg-muted/40">
                                 <TableHead>Employee</TableHead>
+                                <TableHead>Company</TableHead>
                                 <TableHead>Program</TableHead>
                                 <TableHead className="text-right">Employee / mo</TableHead>
                                 <TableHead className="text-right">Employer / mo</TableHead>
@@ -493,6 +516,22 @@ function EnrollmentsView({
                                                     </p>
                                                 </div>
                                             </div>
+                                        </TableCell>
+                                        <TableCell className="text-sm whitespace-nowrap">
+                                            {emp?.entity ? (
+                                                <span className="inline-flex items-center gap-2">
+                                                    <span
+                                                        className={cn(
+                                                            'size-2 shrink-0 rounded-full',
+                                                            companyDot(companies, emp.entity_id ?? emp.entity.id),
+                                                        )}
+                                                        aria-hidden
+                                                    />
+                                                    {emp.entity.name}
+                                                </span>
+                                            ) : (
+                                                <span className="text-muted-foreground">—</span>
+                                            )}
                                         </TableCell>
                                         <TableCell>
                                             <p className="text-sm">{prog?.name}</p>
@@ -583,7 +622,7 @@ function EnrollmentsView({
                         </TableBody>
                         <TableFooter>
                             <TableRow className="font-semibold">
-                                <TableCell colSpan={2}>
+                                <TableCell colSpan={3}>
                                     {rows.length} enrollment{rows.length === 1 ? '' : 's'}
                                 </TableCell>
                                 <TableCell className={num}>{peso(totals.employee)}</TableCell>
@@ -749,7 +788,7 @@ function ModeTag({ mode }: { mode: ContributionMode }) {
     return <span className="text-muted-foreground block font-sans text-[10px]">Not deducted</span>;
 }
 
-function StatutoryView({ employees, programs }: { employees: EmployeeRow[]; programs: Program[] }) {
+function StatutoryView({ employees, companies, programs }: { employees: EmployeeRow[]; companies: Company[]; programs: Program[] }) {
     const num = 'text-right font-mono text-sm tabular-nums';
     const totals = employees.reduce(
         (a, e) => {
@@ -789,6 +828,7 @@ function StatutoryView({ employees, programs }: { employees: EmployeeRow[]; prog
                     <TableHeader>
                         <TableRow className="bg-muted/40 hover:bg-muted/40">
                             <TableHead rowSpan={2}>Employee</TableHead>
+                            <TableHead rowSpan={2}>Company</TableHead>
                             <TableHead rowSpan={2} className="text-right">
                                 Monthly basis
                             </TableHead>
@@ -823,6 +863,22 @@ function StatutoryView({ employees, programs }: { employees: EmployeeRow[]; prog
                                         )}
                                     </p>
                                 </TableCell>
+                                <TableCell className="text-sm whitespace-nowrap">
+                                    {e.entity ? (
+                                        <span className="inline-flex items-center gap-2">
+                                            <span
+                                                className={cn(
+                                                    'size-2 shrink-0 rounded-full',
+                                                    companyDot(companies, e.entity_id ?? e.entity.id),
+                                                )}
+                                                aria-hidden
+                                            />
+                                            {e.entity.name}
+                                        </span>
+                                    ) : (
+                                        <span className="text-muted-foreground">—</span>
+                                    )}
+                                </TableCell>
                                 <TableCell className={num}>
                                     {peso(e.monthly_rate)}
                                     {e.pay_type !== 'monthly' && (
@@ -853,7 +909,7 @@ function StatutoryView({ employees, programs }: { employees: EmployeeRow[]; prog
                     </TableBody>
                     <TableFooter>
                         <TableRow className="font-semibold">
-                            <TableCell colSpan={2}>Monthly total · {employees.length} employees</TableCell>
+                            <TableCell colSpan={3}>Monthly total · {employees.length} employees</TableCell>
                             <TableCell className={cn(num, 'border-l')}>{peso(totals.sssEe)}</TableCell>
                             <TableCell className={num}>{peso(totals.sssEr)}</TableCell>
                             <TableCell className={cn(num, 'border-l')}>{peso(totals.phEe)}</TableCell>

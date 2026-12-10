@@ -54,12 +54,11 @@ return [
     // go-live on orders still open at go-live are carried in as customer deposits against Opening Balance Equity.
     'start_date' => env('OPTICAL_SYNC_START_DATE'),
 
-    // Sales & deposit booking mode: per the JAM Accounting System specification, Sales Invoices and Collections
-    // are entered once in jamora-accounting (using Job Slip lookup and live catalog reads from optical-new's
-    // database). Keep sync_sales and sync_deposits false so optical-new orders/payments never double-book sales,
-    // deposits, or COGS while stock receipts, write-offs/returns, suppliers, clients and users stay synced.
+    // Sales, deposit & user sync flags: keep false so optical-new orders/payments never double-book and
+    // users/employees are managed directly in jamora-accounting (deleted users/employees never reappear).
     'sync_sales' => (bool) env('OPTICAL_SYNC_SALES', false),
     'sync_deposits' => (bool) env('OPTICAL_SYNC_DEPOSITS', false),
+    'sync_users' => (bool) env('OPTICAL_SYNC_USERS', false),
 
     // Write-back mode: when a Sales Invoice issued from an Optical POS order is confirmed in jamora-accounting,
     // reflect it back onto that existing order in optical-new's database (stamp SI no., payment status, and mark

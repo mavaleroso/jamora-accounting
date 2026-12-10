@@ -22,7 +22,7 @@ class TaxCodesController extends Controller
         $search = trim((string) $request->get('search', ''));
 
         $query = TaxCode::query()
-            ->with(['account:id,code,name'])
+            ->with(['account:id,code,name', 'updater:id,firstname,lastname,username,avatar'])
             ->orderBy('code');
 
         if ($search !== '') {

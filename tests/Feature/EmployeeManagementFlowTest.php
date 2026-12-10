@@ -352,22 +352,24 @@ test('benefit calculator computes statutory SSS, PhilHealth, and Pag-IBIG contri
     $calculator = app(BenefitCalculator::class);
 
     // Staff basic pay: 32,000.00 PHP
-    // 1. SSS: 2025 table cap MSC is 35,000. For 32,000 basic pay:
-    // EE (5%) = 1,600, ER (10% + 30 EC) = 3,230
+    // 1. SSS: Regular SS caps at 20,000 MSC (EE 1,000, ER 2,000 + 30 EC); excess 12,000 goes to MPF (EE 600, ER 1,200)
     $sss = $calculator->computeSss(32000.00);
-    expect($sss['msc'])->toEqual(32000);
-    expect($sss['employee_share'])->toBe(1600.0);
-    expect($sss['employer_share'])->toBe(3230.0);
+    expect($sss['msc'])->toEqual(32000)
+        ->and($sss['employee_share'])->toBe(1000.0)
+        ->and($sss['mpf_employee'])->toBe(600.0)
+        ->and($sss['employer_share'])->toBe(2030.0)
+        ->and($sss['mpf_employer'])->toBe(1200.0);
 
-    // 2. PhilHealth: 5% total split 50/50. 32,000 * 5% = 1,600 -> EE = 800, ER = 800
+    // 2. PhilHealth: statutory 5% mode -> 32,000 * 5% = 1,600 -> EE = 800, ER = 800
+    config(['people.payroll.philhealth_mode' => 'statutory_5pct']);
     $philhealth = $calculator->computePhilHealth(32000.00);
-    expect($philhealth['employee_share'])->toBe(800.0);
-    expect($philhealth['employer_share'])->toBe(800.0);
+    expect($philhealth['employee_share'])->toBe(800.0)
+        ->and($philhealth['employer_share'])->toBe(800.0);
 
     // 3. Pag-IBIG: Circular 460 maximum base is 10,000 -> EE (2%) = 200, ER (2%) = 200
     $pagibig = $calculator->computePagIbig(32000.00);
-    expect($pagibig['employee_share'])->toBe(200.0);
-    expect($pagibig['employer_share'])->toBe(200.0);
+    expect($pagibig['employee_share'])->toBe(200.0)
+        ->and($pagibig['employer_share'])->toBe(200.0);
 });
 
 test('compliance calendar auto-generates statutory items and progresses through audit lifecycle', function () {

@@ -12,7 +12,7 @@ class PayslipPresenter
 {
     private const AMOUNTS = [
         'basic_pay', 'ot_pay', 'holiday_pay', 'night_diff_pay', 'taxable_allowances', 'non_taxable_allowances',
-        'absences', 'tardiness', 'unpaid_leave', 'gross_pay', 'sss', 'sss_er', 'sss_ec', 'philhealth', 'philhealth_er',
+        'absences', 'tardiness', 'unpaid_leave', 'gross_pay', 'sss', 'sss_mpf', 'sss_er', 'sss_mpf_er', 'sss_ec', 'philhealth', 'philhealth_er',
         'pagibig', 'pagibig_er', 'employer_benefits', 'taxable_income', 'withholding_tax', 'other_deductions', 'benefit_deductions', 'net_pay', 'thirteenth_month_accrual',
     ];
 
@@ -23,7 +23,7 @@ class PayslipPresenter
         return [
             'id' => $p->id,
             'employee' => $e ? [
-                ...$e->only(['id', 'employee_code', 'firstname', 'lastname', 'name', 'avatar_url', 'position', 'pay_type', 'bank_name']),
+                ...$e->only(['id', 'employee_code', 'firstname', 'lastname', 'name', 'avatar_url', 'position', 'department', 'pay_type', 'bank_name', 'is_timekeeping_exempt']),
                 'basic_rate' => (float) $e->basic_pay,
                 'bank_account_hint' => $e->bank_account_no ? '•••• '.substr((string) $e->bank_account_no, -4) : null,
             ] : null,

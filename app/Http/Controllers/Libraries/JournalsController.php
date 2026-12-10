@@ -22,7 +22,7 @@ class JournalsController extends Controller
         $search = trim((string) $request->get('search', ''));
 
         $query = Journal::query()
-            ->with(['defaultAccount:id,code,name'])
+            ->with(['defaultAccount:id,code,name', 'updater:id,firstname,lastname,username,avatar'])
             ->orderBy('code');
 
         if ($search !== '') {

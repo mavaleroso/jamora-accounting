@@ -23,6 +23,7 @@ class VendorsController extends Controller
         $open = fn ($q) => $q->whereIn('status', ['posted', 'partially_paid']);
 
         $vendors = Vendor::query()
+            ->with('updater:id,firstname,lastname,username,avatar')
             ->withSum(['bills as open_balance' => $open], 'balance_due')
             ->withCount(['bills as open_invoices' => $open])
             ->when($filters['search'] !== '', fn ($q) => $q->where(fn ($q) => $q

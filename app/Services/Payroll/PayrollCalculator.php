@@ -12,6 +12,7 @@ use App\Models\PayrollPeriod;
 use App\Services\People\AttendanceCalculator;
 use App\Services\People\BenefitCalculator;
 use App\Support\MissingValue;
+use App\Support\SystemSettings;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Illuminate\Support\Collection;
@@ -55,9 +56,10 @@ class PayrollCalculator
      * @param  Collection<int, LeaveRequest>  $leaves  leave requests referenced by those records, keyed by id
      * @param  Collection<int, PayrollAdjustment>  $adjustments  this employee's adjustments on the run
      * @param  Collection<int, EmployeeBenefit>  $benefits  this employee's enrollments in force during the period (with program)
+     * @param  float|null  $priorCutoffEarnings  actual SSS-able earnings from the 1st cut-off of the same month (for 2nd-cutoff SSS)
      * @return array<string, mixed>
      */
-    public function compute(Employee $employee, PayrollPeriod $period, Collection $dtrs, Collection $leaves, Collection $adjustments, Collection $benefits = new Collection): array
+    public function compute(Employee $employee, PayrollPeriod $period, Collection $dtrs, Collection $leaves, Collection $adjustments, Collection $benefits = new Collection, ?float $priorCutoffEarnings = null): array
     {
         $factor = (int) config('people.timekeeping.days_per_year', 313);
         $hoursPerDay = (int) config('people.timekeeping.regular_hours_per_day', 8);
@@ -117,7 +119,7 @@ class PayrollCalculator
             }
 
             if (! $dtr) {
-                if (! $isRestDay && ! $this->isHoliday($employee->entity_id, $date)) {
+                if (! $employee->is_timekeeping_exempt && ! $isRestDay && ! $this->isHoliday($employee->entity_id, $date)) {
                     $days['no_record']++;
                 }
 
@@ -274,32 +276,43 @@ class PayrollCalculator
 
         $gross = $basicEarned + $otPay + $holidayPay + $nightDiffPay + $taxableAllowances + $nonTaxableAllowances;
 
-        // Statutory contributions on the monthly compensation, allocated to this cut-off. Monthly-paid: the
-        // monthly salary. Daily / hourly-paid: what was actually earned this cut-off, scaled to a month.
+        // Statutory contributions on the monthly compensation, allocated to this cut-off.
+        // On a 2nd-cutoff schedule with a 1st-cutoff payslip in the same month, SSS uses actual combined monthly
+        // earnings (1st cutoff + 2nd cutoff net of absences/lates + OT + qualifying adjustments), matching RA 11199
+        // and actual company payroll sheets.
         $share = $this->contributionShare($period);
         $contributionBase = $payType === 'monthly' ? $monthlyRate : max(0, $basicEarned) * $period->periodsPerMonth();
+        $currentCutoffSssEarnings = max(0.0, $basicEarned + $otPay + $holidayPay + $nightDiffPay + $taxableAllowances);
+        $sssBase = ($this->contributionSchedule() === 'second_cutoff' && $period->isSecondCutoff() && $priorCutoffEarnings !== null)
+            ? round($priorCutoffEarnings + $currentCutoffSssEarnings, 2)
+            : $contributionBase;
+
         // Computed from the tables on the salary, unless set to "not deducted" on the employee record.
-        $zero = ['employee' => 0.0, 'employer' => 0.0, 'ec' => 0.0, 'msc' => null, 'mode' => 'auto'];
-        $statutory = ['sss' => $zero, 'philhealth' => $zero, 'pagibig' => $zero];
+        $zeroSss = ['employee' => 0.0, 'employer' => 0.0, 'mpf_employee' => 0.0, 'mpf_employer' => 0.0, 'ec' => 0.0, 'msc' => null, 'mode' => 'auto'];
+        $zero = ['employee' => 0.0, 'employer' => 0.0, 'mode' => 'auto'];
+        $statutory = ['sss' => $zeroSss, 'philhealth' => $zero, 'pagibig' => $zero];
         if ($gross > 0 && $share > 0) {
-            $statutory = $this->benefits->statutoryFor($employee, $contributionBase);
+            $statutory = $this->benefits->statutoryFor($employee, $contributionBase, $sssBase);
         }
         ['sss' => $sss, 'philhealth' => $philhealth, 'pagibig' => $pagibig] = $statutory;
         $sssEc = round((float) ($sss['ec'] ?? 0) * $share, 2);
         $sssEe = round($sss['employee'] * $share, 2);
-        $sssEr = round(($sss['employer'] + ($sss['ec'] ?? 0)) * $share, 2) - $sssEc; // employer share excluding EC
+        $sssMpfEe = round((float) ($sss['mpf_employee'] ?? 0) * $share, 2);
+        $sssEr = round(($sss['employer'] + ($sss['ec'] ?? 0)) * $share, 2) - $sssEc; // employer regular share excluding EC
+        $sssMpfEr = round((float) ($sss['mpf_employer'] ?? 0) * $share, 2);
         $phEe = round($philhealth['employee'] * $share, 2);
         $phEr = round($philhealth['employer'] * $share, 2);
         $hdmfEe = round($pagibig['employee'] * $share, 2);
         $hdmfEr = round($pagibig['employer'] * $share, 2);
-        $eeContributions = $sssEe + $phEe + $hdmfEe;
+        $eeContributions = $sssEe + $sssMpfEe + $phEe + $hdmfEe;
 
-        // Withholding tax.
+        // Withholding tax (can be set to "not deducted" on the employee record for owners / officers handled separately).
         $isMwe = $dailyRate <= (float) config('people.payroll.minimum_wage_daily', 0);
+        $taxExempt = $employee->contributionMode('withholding_tax') === 'none';
         $taxable = $isMwe
             ? max(0, $taxableAllowances)
             : max(0, $gross - $nonTaxableAllowances - $eeContributions);
-        $tax = $this->withholdingTax($taxable, $period->isSemiMonthly() ? 'semi_monthly' : 'monthly');
+        $tax = $taxExempt ? 0.0 : $this->withholdingTax($taxable, $period->isSemiMonthly() ? 'semi_monthly' : 'monthly');
 
         $net = $gross - $eeContributions - $tax - $otherDeductions;
 
@@ -318,13 +331,18 @@ class PayrollCalculator
         if ($openRecords > 0) {
             $warnings[] = "{$openRecords} time record(s) not yet approved.";
         }
-        $idFor = ['sss_number' => 'sss', 'philhealth_number' => 'philhealth', 'pagibig_number' => 'pagibig'];
+        $idFor = ['sss_number' => 'sss', 'philhealth_number' => 'philhealth', 'pagibig_number' => 'pagibig', 'tin' => 'withholding_tax'];
         foreach (['sss_number' => 'SSS', 'philhealth_number' => 'PhilHealth', 'pagibig_number' => 'Pag-IBIG', 'tin' => 'TIN'] as $field => $label) {
-            // No ID is needed for a contribution the employee does not pay.
+            // No ID is needed for a contribution or tax the employee does not pay.
             $notDeducted = isset($idFor[$field]) && $employee->contributionMode($idFor[$field]) === 'none';
             if (! $notDeducted && MissingValue::is($employee->{$field})) {
                 $warnings[] = "No {$label} number on file.";
             }
+        }
+
+        $contributionModes = array_filter(array_map(fn (array $c) => $c['mode'], $statutory), fn (string $m) => $m !== 'auto');
+        if ($taxExempt) {
+            $contributionModes['withholding_tax'] = 'none';
         }
 
         return [
@@ -340,7 +358,9 @@ class PayrollCalculator
             'unpaid_leave' => round($unpaidLeave, 2),
             'gross_pay' => round($gross, 2),
             'sss' => $sssEe,
+            'sss_mpf' => $sssMpfEe,
             'sss_er' => round($sssEr, 2),
+            'sss_mpf_er' => round($sssMpfEr, 2),
             'sss_ec' => $sssEc,
             'philhealth' => $phEe,
             'philhealth_er' => $phEr,
@@ -366,9 +386,11 @@ class PayrollCalculator
                 'premiums' => array_map(fn ($v) => round($v, 2), $premiumLines),
                 'contribution_share' => $share,
                 'contribution_base' => round($contributionBase, 2),
+                'sss_base' => round($sssBase, 2),
+                'prior_cutoff_earnings' => $priorCutoffEarnings !== null ? round($priorCutoffEarnings, 2) : null,
                 'sss_msc' => $sss['msc'] ?? null,
-                // Contributions set to "not deducted" on the employee record, for the payslip.
-                'contribution_modes' => array_filter(array_map(fn (array $c) => $c['mode'], $statutory), fn (string $m) => $m !== 'auto'),
+                // Contributions & tax set to "not deducted" on the employee record, for the payslip.
+                'contribution_modes' => $contributionModes,
                 'adjustments' => $adjustments->map(fn (PayrollAdjustment $a) => [
                     'id' => $a->id,
                     'kind' => $a->kind,
@@ -391,6 +413,11 @@ class PayrollCalculator
         return $this->holidays[$entityId.'|'.$date->toDateString()] ??= (bool) $this->attendance->holidayFor($entityId, $date);
     }
 
+    public function contributionSchedule(): string
+    {
+        return app(SystemSettings::class)->payrollContributionSchedule();
+    }
+
     /**
      * Fraction of the monthly contribution deducted on this period's payroll.
      */
@@ -400,7 +427,7 @@ class PayrollCalculator
             return 1.0;
         }
 
-        return config('people.payroll.contribution_schedule', 'split') === 'second_cutoff'
+        return $this->contributionSchedule() === 'second_cutoff'
             ? ($period->isSecondCutoff() ? 1.0 : 0.0)
             : 0.5;
     }

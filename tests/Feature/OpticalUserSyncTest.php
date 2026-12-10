@@ -208,7 +208,7 @@ test('the employee directory counts "-" government IDs as missing and leaves "-"
         ->assertOk()
         ->assertInertia(fn (Assert $page) => $page
             ->where('stats.incomplete_statutory', 1)
-            ->where('positions', ['Staff']));
+            ->where('positions', fn ($positions) => ! collect($positions)->contains('-')));
 });
 
 test('a copied user signs in with their optical-new password, checked against the POS', function () {

@@ -54,6 +54,8 @@ export type ContributionMode = 'auto' | 'none';
 
 export type EmployeeRow = {
     id: number;
+    entity_id?: number;
+    entity?: { id: number; code: string; name: string } | null;
     employee_code: string;
     firstname: string;
     lastname: string;

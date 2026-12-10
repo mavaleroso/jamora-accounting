@@ -32,13 +32,19 @@ class BenefitsAdministrationController extends Controller
     public function index(Request $request, EntityContext $entityContext): Response
     {
         $entityId = $entityContext->id();
+        $companies = $request->user()
+            ? $request->user()->directoryEntities()->orderBy('name')->get(['entities.id', 'entities.code', 'entities.name'])
+            : collect();
+        $companyIds = $companies->pluck('id')->all() ?: array_values(array_filter([$entityId]));
         $canChangeShared = (bool) $request->user()?->can(PermissionEnum::PayrollSharedProgramsManage->value);
         $today = Carbon::today();
 
         $employees = Employee::query()
-            ->where('entity_id', $entityId)
+            ->withoutEntityScope()
+            ->whereIn('entity_id', $companyIds)
             ->where('is_active', true)
             ->where('employment_status', 'active')
+            ->with('entity:id,code,name')
             ->orderBy('lastname')
             ->get();
 
@@ -49,7 +55,7 @@ class BenefitsAdministrationController extends Controller
             ->get();
 
         $programs = BenefitProgram::query()
-            ->applicableTo($entityId)
+            ->where(fn ($q) => $q->whereNull('entity_id')->orWhereIn('entity_id', $companyIds))
             ->orderByRaw("case when payroll_mode = 'statutory' then 0 else 1 end")
             ->orderBy('name')
             ->get();
@@ -97,7 +103,8 @@ class BenefitsAdministrationController extends Controller
                 $st = $this->benefitCalculator->statutoryFor($e, $monthly);
 
                 return [
-                    ...$e->only(['id', 'employee_code', 'firstname', 'lastname', 'name', 'avatar_url', 'position', 'pay_type']),
+                    ...$e->only(['id', 'entity_id', 'employee_code', 'firstname', 'lastname', 'name', 'avatar_url', 'position', 'pay_type']),
+                    'entity' => $e->entity?->only(['id', 'code', 'name']),
                     'basic_pay' => (float) $e->basic_pay,
                     'monthly_rate' => round($monthly, 2),
                     'statutory' => [
@@ -111,6 +118,7 @@ class BenefitsAdministrationController extends Controller
                         ->values(),
                 ];
             })->values(),
+            'companies' => $companies->map(fn ($c) => $c->only(['id', 'code', 'name']))->values(),
             'categories' => BenefitProgram::CATEGORIES,
         ]);
     }
@@ -135,12 +143,13 @@ class BenefitsAdministrationController extends Controller
             'employee_ids.required' => 'Pick at least one employee.',
         ]);
 
-        $program = $this->companyProgram((int) $data['benefit_program_id'], $entityContext->id());
+        $companyIds = $this->companyIds($request, $entityContext);
+        $program = $this->companyProgram((int) $data['benefit_program_id'], $companyIds);
         if (! $program->is_active) {
             throw ValidationException::withMessages(['benefit_program_id' => "{$program->name} is archived. Restore it before enrolling employees."]);
         }
 
-        $employees = Employee::query()->where('entity_id', $entityContext->id())->whereIn('id', $data['employee_ids'])->get();
+        $employees = Employee::query()->withoutEntityScope()->whereIn('entity_id', $companyIds)->whereIn('id', $data['employee_ids'])->get();
 
         foreach ($employees as $employee) {
             $computed = $this->benefitCalculator->computeShares($program, $employee->monthlyRate());
@@ -166,7 +175,7 @@ class BenefitsAdministrationController extends Controller
 
     public function updateEnrollment(Request $request, EmployeeBenefit $employeeBenefit, EntityContext $entityContext): RedirectResponse
     {
-        $this->assertEntity($employeeBenefit, $entityContext->id());
+        $this->assertEntity($employeeBenefit, $this->companyIds($request, $entityContext));
 
         $data = $request->validate([
             'employee_share' => ['required', 'numeric', 'min:0'],
@@ -188,7 +197,7 @@ class BenefitsAdministrationController extends Controller
      */
     public function endEnrollment(Request $request, EmployeeBenefit $employeeBenefit, EntityContext $entityContext): RedirectResponse
     {
-        $this->assertEntity($employeeBenefit, $entityContext->id());
+        $this->assertEntity($employeeBenefit, $this->companyIds($request, $entityContext));
 
         $data = $request->validate([
             'end_date' => ['required', 'date', ...($employeeBenefit->effective_date ? ['after_or_equal:'.$employeeBenefit->effective_date->toDateString()] : [])],
@@ -201,9 +210,9 @@ class BenefitsAdministrationController extends Controller
         return redirect()->back()->with('status', 'Enrollment ends on '.Carbon::parse($data['end_date'])->format('M j, Y').'.');
     }
 
-    public function destroyEnrollment(EmployeeBenefit $employeeBenefit, EntityContext $entityContext): RedirectResponse
+    public function destroyEnrollment(Request $request, EmployeeBenefit $employeeBenefit, EntityContext $entityContext): RedirectResponse
     {
-        $this->assertEntity($employeeBenefit, $entityContext->id());
+        $this->assertEntity($employeeBenefit, $this->companyIds($request, $entityContext));
         $employeeBenefit->delete();
 
         return redirect()->back()->with('status', 'Enrollment removed.');
@@ -279,11 +288,16 @@ class BenefitsAdministrationController extends Controller
     }
 
     /**
-     * A non-statutory program visible to the entity.
+     * A non-statutory program visible to the user's companies.
+     *
+     * @param  int|list<int>|null  $entityIds
      */
-    private function companyProgram(int $id, ?int $entityId): BenefitProgram
+    private function companyProgram(int $id, int|array|null $entityIds): BenefitProgram
     {
-        $program = BenefitProgram::query()->applicableTo($entityId)->findOrFail($id);
+        $ids = is_array($entityIds) ? $entityIds : array_values(array_filter([$entityIds]));
+        $program = BenefitProgram::query()
+            ->where(fn ($q) => $q->whereNull('entity_id')->orWhereIn('entity_id', $ids))
+            ->findOrFail($id);
 
         if ($program->payroll_mode === BenefitProgram::MODE_STATUTORY || $program->isStatutory()) {
             throw ValidationException::withMessages([
@@ -307,9 +321,24 @@ class BenefitsAdministrationController extends Controller
         }
     }
 
-    private function assertEntity(EmployeeBenefit $enrollment, ?int $entityId): void
+    /**
+     * @return list<int>
+     */
+    private function companyIds(Request $request, EntityContext $entityContext): array
     {
-        abort_unless($enrollment->employee()->where('entity_id', $entityId)->exists(), 404);
+        $ids = $request->user()
+            ? $request->user()->directoryEntities()->pluck('entities.id')->all()
+            : [];
+
+        return $ids !== [] ? array_map('intval', $ids) : array_values(array_filter([$entityContext->id()]));
+    }
+
+    /**
+     * @param  list<int>  $companyIds
+     */
+    private function assertEntity(EmployeeBenefit $enrollment, array $companyIds): void
+    {
+        abort_unless($enrollment->employee()->withoutEntityScope()->whereIn('entity_id', $companyIds)->exists(), 404);
     }
 
     /**

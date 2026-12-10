@@ -20,6 +20,8 @@ class SystemSettings
         'leave.long_leave_notice_days' => 'people.leave.long_leave_notice_days',
         'accounting.approve_source_documents' => 'accounting.approve_source_documents',
         'accounting.regular_discount_approval_threshold_pct' => 'accounting.regular_discount_approval_threshold_pct',
+        'payroll.contribution_schedule' => 'people.payroll.contribution_schedule',
+        'payroll.philhealth_mode' => 'people.payroll.philhealth_mode',
     ];
 
     /** @var array<string, mixed>|null */
@@ -92,6 +94,22 @@ class SystemSettings
     public function regularDiscountApprovalThresholdPct(): float
     {
         return max(0.0, (float) $this->get('accounting.regular_discount_approval_threshold_pct'));
+    }
+
+    /** Semi-monthly statutory contribution schedule: "second_cutoff" or "split". */
+    public function payrollContributionSchedule(): string
+    {
+        $val = (string) $this->get('payroll.contribution_schedule');
+
+        return in_array($val, ['second_cutoff', 'split'], true) ? $val : 'second_cutoff';
+    }
+
+    /** PhilHealth computation mode: "fixed_250" or "statutory_5pct". */
+    public function payrollPhilhealthMode(): string
+    {
+        $val = (string) $this->get('payroll.philhealth_mode');
+
+        return in_array($val, ['fixed_250', 'statutory_5pct'], true) ? $val : 'fixed_250';
     }
 
     /**

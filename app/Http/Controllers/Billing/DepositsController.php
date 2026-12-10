@@ -80,7 +80,7 @@ class DepositsController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'partner_id' => ['required', 'integer', 'exists:partners,id'],
+            'partner_id' => ['required', 'integer', Rule::exists('partners', 'id')->where('is_active', true)],
             'deposit_date' => ['required', 'date'],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'payment_method' => ['required', 'string', Rule::in(CashMovementService::METHODS)],

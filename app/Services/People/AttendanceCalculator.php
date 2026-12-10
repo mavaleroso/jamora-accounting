@@ -449,6 +449,7 @@ class AttendanceCalculator
             ->withoutEntityScope()
             ->where('entity_id', $entityId)
             ->where('is_active', true)
+            ->where('is_timekeeping_exempt', false)
             ->where('employment_status', 'active')
             ->where(fn ($q) => $q->whereNull('hire_date')->orWhereDate('hire_date', '<=', $dateStr))
             ->where(fn ($q) => $q->whereNull('separation_date')->orWhereDate('separation_date', '>', $dateStr))

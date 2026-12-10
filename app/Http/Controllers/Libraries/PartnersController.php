@@ -24,6 +24,7 @@ class PartnersController extends Controller
         $open = fn ($q) => $q->whereIn('status', ['confirmed', 'partially_paid']);
 
         $partners = Partner::query()
+            ->with('updater:id,firstname,lastname,username,avatar')
             // Receivable straight from open invoices, so it always agrees with AR aging.
             ->withSum(['invoices as open_balance' => $open], 'balance_due')
             ->withCount(['invoices as open_invoices' => $open])

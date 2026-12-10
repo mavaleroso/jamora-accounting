@@ -3,13 +3,14 @@
 namespace App\Models;
 
 use App\Models\Concerns\BelongsToEntity;
+use App\Models\Concerns\TracksCreator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Journal extends Model
 {
-    use BelongsToEntity;
+    use BelongsToEntity, TracksCreator;
 
     protected $fillable = [
         'entity_id',
@@ -19,6 +20,8 @@ class Journal extends Model
         'default_account_id',
         'sequence_prefix',
         'next_sequence',
+        'created_by',
+        'updated_by',
     ];
 
     protected function casts(): array

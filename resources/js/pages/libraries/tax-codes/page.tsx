@@ -42,7 +42,24 @@ export default function TaxCodesPage({
     const [editOpen, setEditOpen] = React.useState(false);
     const [deleteOpen, setDeleteOpen] = React.useState(false);
     const [deleting, setDeleting] = React.useState(false);
+    const [togglingId, setTogglingId] = React.useState<number | null>(null);
     const [selected, setSelected] = React.useState<TaxCode | null>(null);
+
+    const handleToggleStatus = React.useCallback((item: TaxCode, next: boolean) => {
+        setTogglingId(item.id);
+        router.put(
+            `/libraries/tax-codes/${item.id}`,
+            {
+                code: item.code,
+                name: item.name,
+                rate: Number(item.rate),
+                type: item.type,
+                account_id: item.account_id,
+                is_active: next,
+            },
+            { preserveScroll: true, onFinish: () => setTogglingId(null) },
+        );
+    }, []);
 
     const columns = React.useMemo(
         () =>
@@ -55,8 +72,10 @@ export default function TaxCodesPage({
                     setSelected(item);
                     setDeleteOpen(true);
                 },
+                onToggleStatus: handleToggleStatus,
+                togglingId,
             }),
-        [],
+        [handleToggleStatus, togglingId],
     );
 
     const handlePaginationChange = React.useCallback(

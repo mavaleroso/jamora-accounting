@@ -1,6 +1,7 @@
 import { useConfirm } from '@/components/confirm-dialog';
 import Heading from '@/components/heading';
 import InputError from '@/components/input-error';
+import { UpdatedByAvatar, formatLibraryTimestamp, type LibraryAuditFields } from '@/components/library-audit-columns';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -22,7 +23,7 @@ const breadcrumbs: BreadcrumbItem[] = [{ title: 'Shifts', href: URL_BASE }];
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#ef4444', '#06b6d4', '#64748b'];
 const DAY = 24 * 60;
 
-type Shift = {
+type Shift = LibraryAuditFields & {
     id: number;
     code: string;
     name: string;
@@ -244,12 +245,29 @@ function ShiftCard({
                         <p className="text-muted-foreground text-xs">
                             {usage.length ? usage.join(' · ') : s.is_active ? 'Offered when rostering a day' : 'Not offered when rostering'}
                         </p>
+                        <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs">
+                            <span className="inline-flex items-center gap-1.5">
+                                <span>Updated by</span>
+                                <UpdatedByAvatar user={s.updater ?? s.creator} />
+                            </span>
+                            <span className="tabular-nums">Created {formatLibraryTimestamp(s.created_at)}</span>
+                            <span className="tabular-nums">Updated {formatLibraryTimestamp(s.updated_at)}</span>
+                        </div>
                     </div>
                 </div>
 
                 <Timeline start={s.start_time} end={s.end_time} color={s.color ?? COLORS[7]} className="md:w-60" />
 
-                <div className="flex shrink-0 items-center gap-1 self-end md:self-center">
+                <div className="flex shrink-0 items-center gap-2 self-end md:self-center">
+                    <div className="flex items-center gap-1.5 pr-1">
+                        <Switch
+                            checked={s.is_active}
+                            disabled={inUse && s.is_active}
+                            onCheckedChange={() => onToggleActive()}
+                            aria-label={`Toggle status for ${s.name}`}
+                        />
+                        <span className="text-muted-foreground text-xs">{s.is_active ? 'Active' : 'Inactive'}</span>
+                    </div>
                     <Button variant="outline" size="sm" onClick={onEdit}>
                         <Pencil className="size-3.5" /> Edit
                     </Button>

@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Libraries;
 use App\Enums\RoleEnum;
 use App\Http\Controllers\Controller;
 use App\Models\BankAccount;
+use App\Models\Department;
 use App\Models\Employee;
 use App\Models\Entity;
 use App\Models\LeaveType;
+use App\Models\Position;
 use App\Models\ShiftTemplate;
 use App\Models\User;
 use App\Services\People\BenefitReview;
@@ -92,6 +94,7 @@ class EmployeesController extends Controller
                     ->orWhere('firstname', 'like', "%{$search}%")
                     ->orWhere('lastname', 'like', "%{$search}%")
                     ->orWhere('position', 'like', "%{$search}%")
+                    ->orWhere('department', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%");
             });
         }
@@ -124,7 +127,9 @@ class EmployeesController extends Controller
             // Where a new employee goes unless another company is picked.
             'currentCompanyId' => app(EntityContext::class)->id(),
             'linkableUsers' => $this->linkableUsers($companies->pluck('id')->all()),
-            'positions' => $this->directory($request)->whereNotNull('position')->whereNotIn('position', ['', MissingValue::MARK])->distinct()->orderBy('position')->pluck('position'),
+            'positions' => Position::query()->where('is_active', true)->orderBy('name')->pluck('name')->values(),
+            'positionOptions' => Position::query()->where('is_active', true)->orderBy('name')->get(['id', 'code', 'name', 'department']),
+            'departments' => Department::query()->where('is_active', true)->orderBy('name')->pluck('name')->values(),
             // Each company's active bank accounts, held or shared (a shared one is listed under each of its companies):
             // the form presets the one an employee's pay is released from.
             'bankAccounts' => BankAccount::query()
@@ -151,6 +156,7 @@ class EmployeesController extends Controller
                 'presetBreakMinutes' => WorkSchedule::presetBreakMinutes(),
                 // Contribution tables, for the form's estimate of automatic SSS / PhilHealth / Pag-IBIG.
                 'statutory' => config('people.statutory'),
+                'philhealthMode' => app(\App\Support\SystemSettings::class)->payrollPhilhealthMode(),
             ],
         ]);
     }
@@ -507,6 +513,7 @@ class EmployeesController extends Controller
             'birth_date' => ['nullable', 'date', 'before_or_equal:'.now()->subYears(Employee::MIN_WORKING_AGE)->toDateString()],
             'dependents' => ['nullable', 'integer', 'min:0', 'max:30'],
             'position' => ['nullable', 'string', 'max:100'],
+            'department' => ['nullable', 'string', 'max:120'],
             'email' => ['nullable', 'email', 'max:150', ...($newLogin ? [Rule::unique('users', 'email')] : [])],
             'phone' => ['nullable', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:255'],
@@ -518,7 +525,7 @@ class EmployeesController extends Controller
             'separation_date' => ['nullable', 'required_if:employment_status,separated', 'date', ...$afterHire],
             'employment_status' => ['required', 'string', Rule::in(self::STATUSES)],
             'employment_type' => ['required', 'string', Rule::in(self::EMPLOYMENT_TYPES)],
-            'default_shift_template_id' => ['nullable', 'integer', Rule::exists('shift_templates', 'id')->where(fn ($q) => $q->where('entity_id', $entityId)->orWhereNull('entity_id'))],
+            'default_shift_template_id' => ['nullable', 'integer', Rule::exists('shift_templates', 'id')->where('is_active', true)->where(fn ($q) => $q->where('entity_id', $entityId)->orWhereNull('entity_id'))],
             'rest_days' => ['nullable', 'array'],
             'rest_days.*' => ['integer', 'between:0,6'],
             'break_start' => ['nullable', 'date_format:H:i,H:i:s'],
@@ -543,6 +550,7 @@ class EmployeesController extends Controller
                 }
             }],
             'is_active' => ['boolean'],
+            'is_timekeeping_exempt' => ['nullable', 'boolean'],
             'avatar' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
             'remove_avatar' => ['nullable', 'boolean'],
             ...$this->accountRules($employee, $entityId),
@@ -584,6 +592,7 @@ class EmployeesController extends Controller
 
         $data['vacation_leave_credits'] = $data['vacation_leave_credits'] ?? 0;
         $data['sick_leave_credits'] = $data['sick_leave_credits'] ?? 0;
+        $data['is_timekeeping_exempt'] = (bool) ($data['is_timekeeping_exempt'] ?? false);
 
         if ($request->has('contribution_settings')) {
             $data['contribution_settings'] = $this->contributionSettings($data['contribution_settings'] ?? []);

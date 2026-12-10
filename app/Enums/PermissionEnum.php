@@ -37,6 +37,8 @@ enum PermissionEnum: string
     case LibrariesCostCentersManage = 'libraries.cost-centers.manage';
     case LibrariesTaxCodesManage = 'libraries.tax-codes.manage';
     case LibrariesEmployeesManage = 'libraries.employees.manage';
+    case LibrariesDepartmentsManage = 'libraries.departments.manage';
+    case LibrariesPositionsManage = 'libraries.positions.manage';
     case LibrariesShiftsManage = 'libraries.shifts.manage';
     case LibrariesPartnersManage = 'libraries.partners.manage';
     case LibrariesVendorsManage = 'libraries.vendors.manage';

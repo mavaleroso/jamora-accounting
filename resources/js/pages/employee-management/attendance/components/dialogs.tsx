@@ -612,7 +612,13 @@ function DailyCloseForm({ today, onDone }: { today: string; onDone: () => void }
                 <li>• Rest days & special non-working days → no record</li>
             </ul>
             <Field label="Day to close" error={form.errors.date}>
-                <Input type="date" value={form.data.date} max={yesterday} onChange={(e) => form.setData('date', e.target.value)} className="w-48" />
+                <DatePicker
+                    value={form.data.date}
+                    max={yesterday}
+                    clearable={false}
+                    onChange={(v) => form.setData('date', v)}
+                    className="w-48"
+                />
             </Field>
             <DialogFooter>
                 <Button type="button" variant="outline" onClick={onDone}>

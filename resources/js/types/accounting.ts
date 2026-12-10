@@ -1,3 +1,5 @@
+import type { LibraryCreator } from '@/components/library-audit-columns';
+
 export type AuditTrailUser = {
     id: number;
     name: string;
@@ -168,6 +170,7 @@ export type AccountType = {
     statement: 'BS' | 'IS';
     created_at?: string;
     updated_at?: string;
+    updater?: LibraryCreator | null;
 };
 
 export type Account = {
@@ -204,6 +207,7 @@ export type Journal = {
     next_sequence: number;
     created_at?: string;
     updated_at?: string;
+    updater?: LibraryCreator | null;
     default_account?: AccountOption | null;
 };
 
@@ -214,6 +218,7 @@ export type CostCenter = {
     is_active: boolean;
     created_at?: string;
     updated_at?: string;
+    updater?: LibraryCreator | null;
 };
 
 export type TaxCodeType = 'input_vat' | 'output_vat' | string;
@@ -228,6 +233,7 @@ export type TaxCode = {
     is_active: boolean;
     created_at?: string;
     updated_at?: string;
+    updater?: LibraryCreator | null;
     account?: AccountOption | null;
 };
 
