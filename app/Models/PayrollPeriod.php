@@ -25,9 +25,9 @@ class PayrollPeriod extends Model
     protected function casts(): array
     {
         return [
-            'start_date' => 'date',
-            'end_date' => 'date',
-            'pay_date' => 'date',
+            'start_date' => 'date:Y-m-d',
+            'end_date' => 'date:Y-m-d',
+            'pay_date' => 'date:Y-m-d',
         ];
     }
 

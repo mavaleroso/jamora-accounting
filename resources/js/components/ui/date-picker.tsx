@@ -17,6 +17,12 @@ const DEFAULT_TO_YEAR = new Date().getFullYear() + 10;
 
 function parseIsoDate(iso?: string): Date | undefined {
     if (!iso) return undefined;
+    if (iso.includes('T')) {
+        const parsed = new Date(iso);
+        if (!Number.isNaN(parsed.getTime())) {
+            return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+        }
+    }
     const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
     if (!match) return undefined;
     return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));

@@ -19,7 +19,7 @@ class CustomerDeposit extends Model
     protected function casts(): array
     {
         return [
-            'deposit_date' => 'date',
+            'deposit_date' => 'date:Y-m-d',
             'amount' => 'decimal:2',
             'applied_amount' => 'decimal:2',
         ];

@@ -3,6 +3,7 @@ import Heading from '@/components/heading';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { todayIso } from '@/components/finance/format';
 import { DatePicker } from '@/components/ui/date-picker';
 import {
     Dialog,
@@ -40,17 +41,25 @@ import { Head, Link, router, usePage } from '@inertiajs/react';
 import {
     Building2,
     Calendar,
+    Check,
     ChevronLeft,
     ChevronRight,
     Clock,
     Coffee,
+    Copy,
     FileCheck2,
+    Pencil,
     Plus,
+    Printer,
+    RotateCcw,
     Search,
+    Sparkles,
+    Utensils,
     X,
 } from 'lucide-react';
 import * as React from 'react';
 import { companyDot, type Company } from '../attendance/lib';
+import { employeeLunchLines, formatLunchWindow, PrintScheduleDialog } from './print-schedule-dialog';
 
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'People', href: '/employee-management' },
@@ -67,14 +76,18 @@ type DayInfo = {
 
 type ShiftData = {
     id: number | null;
+    /** True when a custom ShiftRoster override exists for this day; false when using the employee's normal schedule. */
+    is_custom?: boolean;
     /** The library shift the day was made with, if any. */
     shift_template_id?: number | null;
     break_minutes?: number;
+    break_start?: string | null;
     grace_minutes?: number;
     shift_name: string;
     shift_start: string | null;
     shift_end: string | null;
     is_rest_day: boolean;
+    duty_tag?: string | null;
     status: string;
     notes: string | null;
 };
@@ -83,9 +96,14 @@ type EmployeeInfo = {
     id: number;
     entity_id?: number;
     entity?: Company | null;
+    schedule_group?: string;
     code: string;
+    firstname?: string;
+    lastname?: string;
     name: string;
     position: string | null;
+    break_start?: string | null;
+    weekly_breaks?: string[];
 };
 
 type RosterRow = {
@@ -144,6 +162,12 @@ type Props = {
 
 const REST_PRESET = 'rest';
 const ALL_COMPANIES = 'all';
+const DEFAULT_BREAK = '__default__';
+const LUNCH_PRESETS = [
+    { value: '11:00', label: '11:00–12:00' },
+    { value: '12:00', label: '12:00–1:00' },
+    { value: '13:00', label: '1:00–2:00' },
+];
 
 /** "13:05:00" → "1:05 PM" */
 const clock = (time: string) => {
@@ -170,7 +194,11 @@ export default function ShiftRosterPage({
 
     const [companyFilter, setCompanyFilter] = React.useState<string>(ALL_COMPANIES);
     const [searchQuery, setSearchQuery] = React.useState<string>('');
+    const [quickEditMode, setQuickEditMode] = React.useState<boolean>(true);
+    const [busyCell, setBusyCell] = React.useState<string | null>(null);
+    const [isPrintOpen, setIsPrintOpen] = React.useState(false);
     const [isShiftModalOpen, setIsShiftModalOpen] = React.useState(false);
+    const [editingRosterId, setEditingRosterId] = React.useState<number | null>(null);
     const [isSubmitting, setIsSubmitting] = React.useState(false);
     const confirm = useConfirm();
 
@@ -209,15 +237,17 @@ export default function ShiftRosterPage({
     // Form state
     const [formState, setFormState] = React.useState({
         employee_id: employees[0]?.id ? String(employees[0].id) : '',
-        roster_date: days[0]?.date || new Date().toISOString().split('T')[0],
+        roster_date: days[0]?.date || todayIso(),
         // The library shift picked, if any; typing other hours makes it a custom shift for the day.
         shift_template_id: defaultShift.id ? String(defaultShift.id) : '',
         shift_name: defaultShift.name,
         shift_start: defaultShift.start.substring(0, 5),
         shift_end: defaultShift.end.substring(0, 5),
         break_minutes: defaultShift.break_minutes ?? 60,
+        break_start: '',
         grace_minutes: defaultShift.grace_minutes ?? 5,
         is_rest_day: false,
+        duty_tag: '',
         notes: '',
     });
 
@@ -279,10 +309,9 @@ export default function ShiftRosterPage({
             return;
         }
 
-        const currentStart = new Date(weekStart);
+        const [y, m, d] = weekStart.split('-').map(Number);
         const deltaDays = direction === 'next' ? 7 : -7;
-        currentStart.setDate(currentStart.getDate() + deltaDays);
-        const newStartStr = currentStart.toISOString().split('T')[0];
+        const newStartStr = new Date(Date.UTC(y, m - 1, d + deltaDays)).toISOString().slice(0, 10);
 
         router.get('/employee-management/roster', { week_start: newStartStr }, { preserveState: true });
     };
@@ -292,22 +321,26 @@ export default function ShiftRosterPage({
         const empDefault = (firstEmp?.entity_id ? defaultShiftsByCompany[firstEmp.entity_id] : undefined) ?? defaultShift;
         setFormState({
             employee_id: firstEmp ? String(firstEmp.id) : '',
-            roster_date: days[0]?.date || new Date().toISOString().split('T')[0],
+            roster_date: days[0]?.date || todayIso(),
             shift_template_id: empDefault.id ? String(empDefault.id) : '',
             shift_name: empDefault.name,
             shift_start: empDefault.start.substring(0, 5),
             shift_end: empDefault.end.substring(0, 5),
             break_minutes: empDefault.break_minutes ?? 60,
+            break_start: '',
             grace_minutes: empDefault.grace_minutes ?? 5,
             is_rest_day: false,
+            duty_tag: '',
             notes: '',
         });
+        setEditingRosterId(null);
         setIsShiftModalOpen(true);
     };
 
     const handleOpenCell = (employee: EmployeeInfo, date: string, shift: ShiftData) => {
         if (!canManageRoster) return;
         const empDefault = (employee.entity_id ? defaultShiftsByCompany[employee.entity_id] : undefined) ?? defaultShift;
+        setEditingRosterId(shift.id ?? null);
         setFormState({
             employee_id: String(employee.id),
             roster_date: date,
@@ -316,11 +349,83 @@ export default function ShiftRosterPage({
             shift_start: (shift.shift_start ?? empDefault.start).substring(0, 5),
             shift_end: (shift.shift_end ?? empDefault.end).substring(0, 5),
             break_minutes: shift.break_minutes ?? empDefault.break_minutes ?? 60,
+            break_start: shift.break_start ? shift.break_start.substring(0, 5) : '',
             grace_minutes: shift.grace_minutes ?? empDefault.grace_minutes ?? 5,
             is_rest_day: shift.is_rest_day,
+            duty_tag: shift.duty_tag ?? '',
             notes: shift.notes || '',
         });
         setIsShiftModalOpen(true);
+    };
+
+    /** Cycle Work -> Special Duty (Green) -> Day-Off -> Work with a single click. */
+    const handleQuickToggle = (employee: EmployeeInfo, date: string, shift?: ShiftData) => {
+        if (!canManageRoster) return;
+        const key = `${employee.id}:${date}`;
+        if (busyCell === key) return;
+
+        const nextMode: 'work' | 'duty' | 'rest' = shift?.is_rest_day
+            ? 'work'
+            : shift?.duty_tag
+              ? 'rest'
+              : 'duty';
+
+        setBusyCell(key);
+        router.post(
+            '/employee-management/roster/quick-toggle',
+            {
+                employee_id: employee.id,
+                roster_date: date,
+                mode: nextMode,
+                duty_tag: nextMode === 'duty' ? 'Duty' : null,
+            },
+            {
+                preserveScroll: true,
+                onError: (errs) => toast.error(Object.values(errs)[0] ?? 'Could not update schedule.'),
+                onFinish: () => setBusyCell((prev) => (prev === key ? null : prev)),
+            },
+        );
+    };
+
+    const handleWeeklyBreakChange = (employeeId: number, value: string) => {
+        if (!canManageRoster) return;
+        router.post(
+            '/employee-management/roster/weekly-break',
+            {
+                employee_id: employeeId,
+                week_start: weekStart,
+                break_start: value === DEFAULT_BREAK ? null : value,
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => toast.success('Weekly lunch break updated.'),
+                onError: () => toast.error('Could not update lunch break.'),
+            },
+        );
+    };
+
+    const handleCopyPreviousWeek = async () => {
+        const scopeLabel = selectedCompany ? selectedCompany.name : companies.length > 1 ? 'all companies' : 'this company';
+        const ok = await confirm({
+            title: 'Copy last week’s schedule?',
+            description: `Copies day-offs, duty highlights, and lunch breaks from the previous week into ${weekStart} – ${weekEnd} for ${scopeLabel} as drafts.`,
+            confirmLabel: 'Copy previous week',
+        });
+        if (!ok) return;
+        setIsSubmitting(true);
+        router.post(
+            '/employee-management/roster/copy-previous-week',
+            {
+                week_start: weekStart,
+                ...(selectedCompany ? { company_id: selectedCompany.id } : {}),
+            },
+            {
+                preserveScroll: true,
+                onSuccess: () => toast.success('Previous week schedule copied as drafts.'),
+                onError: (errs) => toast.error(Object.values(errs)[0] ?? 'No previous week schedule found.'),
+                onFinish: () => setIsSubmitting(false),
+            },
+        );
     };
 
     const handlePresetChange = (key: string) => {
@@ -337,6 +442,27 @@ export default function ShiftRosterPage({
                 is_rest_day: found.isRest,
             }));
         }
+    };
+
+    const handleResetToNormal = async () => {
+        if (!editingRosterId) return;
+        const ok = await confirm({
+            title: 'Reset to normal schedule?',
+            description: `Removes the custom override on ${formState.roster_date} so this day uses the employee’s normal shift, rest day, and lunch break.`,
+            confirmLabel: 'Reset to normal',
+        });
+        if (!ok) return;
+        setIsSubmitting(true);
+        router.delete(`/employee-management/roster/${editingRosterId}`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                toast.success('Reverted to normal schedule.');
+                setIsShiftModalOpen(false);
+                setEditingRosterId(null);
+            },
+            onError: (errs) => toast.error(Object.values(errs)[0] ?? 'Could not reset schedule.'),
+            onFinish: () => setIsSubmitting(false),
+        });
     };
 
     const handleSaveShift = async (e: React.FormEvent) => {
@@ -407,6 +533,11 @@ export default function ShiftRosterPage({
                             <ChevronRight className="h-4 w-4" />
                         </Button>
 
+                        <Button variant="outline" onClick={() => setIsPrintOpen(true)} className="gap-1.5">
+                            <Printer className="h-4 w-4" />
+                            Print Sheet
+                        </Button>
+
                         {canManageShifts && (
                             <Button variant="outline" asChild className="gap-1.5">
                                 <Link href="/libraries/shifts">
@@ -418,6 +549,11 @@ export default function ShiftRosterPage({
 
                         {canManageRoster && (
                             <>
+                                <Button variant="outline" onClick={handleCopyPreviousWeek} disabled={isSubmitting} className="gap-1.5">
+                                    <Copy className="h-4 w-4" />
+                                    Copy Last Week
+                                </Button>
+
                                 <Button variant="secondary" onClick={handlePublishRoster} disabled={isSubmitting} className="gap-1.5">
                                     <FileCheck2 className="h-4 w-4 text-emerald-600" />
                                     Publish Roster
@@ -443,14 +579,23 @@ export default function ShiftRosterPage({
                         </div>
                         <div className="text-muted-foreground flex flex-wrap items-center gap-3 text-xs">
                             <span className="flex items-center gap-1">
-                                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500"></span> Active Shift
+                                <Check className="text-foreground h-3.5 w-3.5" /> Work Day
                             </span>
                             <span className="flex items-center gap-1">
-                                <span className="h-2.5 w-2.5 rounded-full bg-amber-500"></span> Rest Day
+                                <span className="h-2.5 w-2.5 rounded-sm bg-[#92d050]"></span> Special Duty
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <span className="h-2.5 w-2.5 rounded-full bg-amber-500"></span> Day-Off
                             </span>
                             <span className="flex items-center gap-1">
                                 <span className="bg-primary h-2.5 w-2.5 rounded-full"></span> Today
                             </span>
+                            {canManageRoster && (
+                                <label className="border-border bg-muted/40 ml-1 inline-flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1 text-xs font-medium text-foreground">
+                                    <Switch checked={quickEditMode} onCheckedChange={setQuickEditMode} className="scale-90" />
+                                    <span>Quick-edit cells</span>
+                                </label>
+                            )}
                         </div>
                     </div>
 
@@ -531,11 +676,24 @@ export default function ShiftRosterPage({
                 {/* Schedule Grid Table */}
                 <Card className="border-border/80 shadow-xs">
                     <CardContent className="p-0">
+                        {canManageRoster && quickEditMode && (
+                            <div className="text-muted-foreground bg-muted/30 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-xs">
+                                <span>
+                                    <strong className="text-foreground">Quick-edit active:</strong> click any day cell to cycle{' '}
+                                    <span className="text-foreground font-medium">Work (✓)</span> →{' '}
+                                    <span className="font-medium text-lime-700 dark:text-lime-400">Special Duty (Green)</span> →{' '}
+                                    <span className="font-medium text-amber-700 dark:text-amber-400">DAY-OFF</span>. Click the{' '}
+                                    <Pencil className="inline h-3 w-3" /> icon for custom hours, duty label, or single-day lunch break.
+                                </span>
+                            </div>
+                        )}
                         <div className="overflow-x-auto">
-                            <Table className="min-w-[960px]">
+                            <Table className="min-w-[1040px]">
                                 <TableHeader>
                                     <TableRow className="bg-muted/40 hover:bg-muted/40">
-                                        <TableHead className="bg-card border-border sticky left-0 z-10 w-[240px] border-r">Employee</TableHead>
+                                        <TableHead className="bg-sky-100/90 text-sky-950 dark:bg-sky-950/60 dark:text-sky-100 border-border sticky left-0 z-10 w-[230px] border-r font-bold">
+                                            {selectedCompany ? selectedCompany.name : 'CENTRO / Employee'}
+                                        </TableHead>
                                         {days.map((d) => (
                                             <TableHead
                                                 key={d.date}
@@ -545,77 +703,227 @@ export default function ShiftRosterPage({
                                                 <div className="text-muted-foreground font-mono text-[11px]">{d.date.substring(5)}</div>
                                             </TableHead>
                                         ))}
+                                        <TableHead className="border-border w-[150px] border-l text-center text-xs font-bold uppercase">
+                                            <span className="inline-flex items-center gap-1">
+                                                <Utensils className="h-3.5 w-3.5" />
+                                                Lunch Break
+                                            </span>
+                                        </TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
                                     {filteredMatrix.length === 0 ? (
                                         <TableRow>
-                                            <TableCell colSpan={8} className="text-muted-foreground h-32 text-center">
+                                            <TableCell colSpan={9} className="text-muted-foreground h-32 text-center">
                                                 {hasFilters ? 'No employees match the current filters.' : 'No active employees found.'}
                                             </TableCell>
                                         </TableRow>
                                     ) : (
-                                        filteredMatrix.map(({ employee, shifts }) => (
-                                            <TableRow key={employee.id} className="hover:bg-muted/20">
-                                                <TableCell className="bg-card border-border sticky left-0 z-10 border-r font-medium">
-                                                    <div className="text-xs font-semibold">{employee.name}</div>
-                                                    {employee.position && (
-                                                        <div className="text-muted-foreground truncate text-[11px]">{employee.position}</div>
-                                                    )}
-                                                    {employee.entity && (
-                                                        <Badge
-                                                            variant="outline"
-                                                            className="mt-1 inline-flex max-w-[210px] items-center gap-1.5 px-1.5 py-0 text-[10px] font-medium"
-                                                        >
-                                                            <span
-                                                                className={cn(
-                                                                    'size-1.5 shrink-0 rounded-full',
-                                                                    companyDot(companies, employee.entity_id ?? employee.entity.id),
-                                                                )}
-                                                                aria-hidden
-                                                            />
-                                                            <span className="truncate">{employee.entity.name}</span>
-                                                        </Badge>
-                                                    )}
-                                                </TableCell>
+                                        (() => {
+                                            const groups =
+                                                companyFilter === ALL_COMPANIES
+                                                    ? [
+                                                          {
+                                                              key: 'CENTRO',
+                                                              label: 'CENTRO',
+                                                              rows: filteredMatrix.filter((r) => (r.employee.schedule_group ?? 'CENTRO') !== 'ALJO'),
+                                                              showBanner: false,
+                                                          },
+                                                          {
+                                                              key: 'ALJO',
+                                                              label: 'ALJO',
+                                                              rows: filteredMatrix.filter((r) => r.employee.schedule_group === 'ALJO'),
+                                                              showBanner: true,
+                                                          },
+                                                      ].filter((g) => g.rows.length > 0)
+                                                    : [{ key: 'ALL', label: '', rows: filteredMatrix, showBanner: false }];
 
-                                                {days.map((day) => {
-                                                    const shift = shifts[day.date];
-                                                    const isRest = shift?.is_rest_day;
+                                            return groups.map((group) => (
+                                                <React.Fragment key={group.key}>
+                                                    {group.showBanner && (
+                                                        <TableRow className="bg-amber-200/80 hover:bg-amber-200/80 dark:bg-amber-900/40">
+                                                            <TableCell className="border-border sticky left-0 z-10 border-r bg-amber-300/90 py-1.5 text-center text-xs font-bold tracking-wide text-amber-950 dark:bg-amber-800/80 dark:text-amber-100">
+                                                                {group.label}
+                                                            </TableCell>
+                                                            <TableCell colSpan={8} className="py-1.5" />
+                                                        </TableRow>
+                                                    )}
+                                                    {group.rows.map((row) => {
+                                                        const { employee, shifts } = row;
+                                                        const lunchLines = employeeLunchLines(row);
+                                                        const singleBreak =
+                                                            employee.weekly_breaks && employee.weekly_breaks.length === 1
+                                                                ? employee.weekly_breaks[0]
+                                                                : '';
 
-                                                    return (
-                                                        <TableCell
-                                                            key={day.date}
-                                                            onClick={canManageRoster ? () => handleOpenCell(employee, day.date, shift) : undefined}
-                                                            className={`p-2 text-center transition-colors ${
-                                                                canManageRoster ? 'hover:bg-muted/40 cursor-pointer' : ''
-                                                            } ${day.isToday ? 'bg-primary/5' : ''}`}
-                                                        >
-                                                            {isRest ? (
-                                                                <div className="flex flex-col items-center justify-center rounded-md border border-amber-500/20 bg-amber-500/10 p-1.5 text-[11px] text-amber-700 dark:text-amber-400">
-                                                                    <Coffee className="mb-0.5 h-3.5 w-3.5" />
-                                                                    <span className="font-semibold">REST DAY</span>
-                                                                </div>
-                                                            ) : shift?.shift_start ? (
-                                                                <div className="flex flex-col items-center justify-center rounded-md border border-emerald-500/20 bg-emerald-500/10 p-1.5 text-[11px] text-emerald-800 dark:text-emerald-300">
-                                                                    <div className="max-w-[100px] truncate font-semibold">{shift.shift_name}</div>
-                                                                    <div className="text-muted-foreground flex items-center gap-1 font-mono text-[10px]">
-                                                                        <Clock className="h-3 w-3" />
-                                                                        {shift.shift_start.substring(0, 5)} - {shift.shift_end?.substring(0, 5)}
+                                                        return (
+                                                            <TableRow key={employee.id} className="hover:bg-muted/20">
+                                                                <TableCell className="bg-card border-border sticky left-0 z-10 border-r font-medium">
+                                                                    <div className="text-xs font-semibold">
+                                                                        {employee.lastname && employee.firstname
+                                                                            ? `${employee.lastname.toUpperCase()}, ${employee.firstname.toUpperCase()}`
+                                                                            : employee.name}
                                                                     </div>
-                                                                </div>
-                                                            ) : canManageRoster ? (
-                                                                <div className="border-border text-muted-foreground hover:border-primary/50 rounded-md border border-dashed p-2 text-[11px]">
-                                                                    + Add Shift
-                                                                </div>
-                                                            ) : (
-                                                                <span className="text-muted-foreground text-xs">—</span>
-                                                            )}
-                                                        </TableCell>
-                                                    );
-                                                })}
-                                            </TableRow>
-                                        ))
+                                                                    {employee.position && (
+                                                                        <div className="text-muted-foreground truncate text-[11px]">
+                                                                            {employee.position}
+                                                                        </div>
+                                                                    )}
+                                                                    {employee.entity && (
+                                                                        <Badge
+                                                                            variant="outline"
+                                                                            className="mt-1 inline-flex max-w-[200px] items-center gap-1.5 px-1.5 py-0 text-[10px] font-medium"
+                                                                        >
+                                                                            <span
+                                                                                className={cn(
+                                                                                    'size-1.5 shrink-0 rounded-full',
+                                                                                    companyDot(companies, employee.entity_id ?? employee.entity.id),
+                                                                                )}
+                                                                                aria-hidden
+                                                                            />
+                                                                            <span className="truncate">{employee.entity.name}</span>
+                                                                        </Badge>
+                                                                    )}
+                                                                </TableCell>
+
+                                                                {days.map((day) => {
+                                                                    const shift = shifts[day.date];
+                                                                    const isRest = shift?.is_rest_day;
+                                                                    const isDuty = !isRest && Boolean(shift?.duty_tag);
+                                                                    const isBusy = busyCell === `${employee.id}:${day.date}`;
+
+                                                                    return (
+                                                                        <TableCell
+                                                                            key={day.date}
+                                                                            onClick={
+                                                                                canManageRoster
+                                                                                    ? () =>
+                                                                                          quickEditMode
+                                                                                              ? handleQuickToggle(employee, day.date, shift)
+                                                                                              : handleOpenCell(employee, day.date, shift)
+                                                                                    : undefined
+                                                                            }
+                                                                            className={cn(
+                                                                                'group relative p-1.5 text-center transition-colors select-none',
+                                                                                canManageRoster && 'cursor-pointer',
+                                                                                day.isToday && !isDuty && 'bg-primary/5',
+                                                                                isBusy && 'opacity-50',
+                                                                            )}
+                                                                        >
+                                                                            {isRest ? (
+                                                                                <div className="flex min-h-[54px] flex-col items-center justify-center rounded-md border border-amber-500/30 bg-amber-500/10 p-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                                                                                    <Coffee className="mb-0.5 h-3.5 w-3.5" />
+                                                                                    <span className="font-bold tracking-tight">DAY-OFF</span>
+                                                                                </div>
+                                                                            ) : isDuty ? (
+                                                                                <div className="flex min-h-[54px] flex-col items-center justify-center rounded-md border border-lime-700/40 bg-[#92d050]/85 p-1.5 text-[11px] text-neutral-950 dark:bg-[#70ad47]/80 dark:text-white">
+                                                                                    <Check className="h-4 w-4 stroke-[3]" />
+                                                                                    <span className="max-w-[92px] truncate text-[10px] font-bold">
+                                                                                        {shift.duty_tag}
+                                                                                    </span>
+                                                                                    {shift.break_start && (
+                                                                                        <span className="font-mono text-[9px] opacity-80">
+                                                                                            {formatLunchWindow(shift.break_start.substring(0, 5))}
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                            ) : shift?.shift_start ? (
+                                                                                <div
+                                                                                    className={cn(
+                                                                                        'flex min-h-[54px] flex-col items-center justify-center rounded-md border p-1.5 text-[11px]',
+                                                                                        shift.is_custom
+                                                                                            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-950 dark:text-emerald-200'
+                                                                                            : 'border-border/70 bg-card hover:bg-muted/50',
+                                                                                    )}
+                                                                                >
+                                                                                    <div className="flex items-center gap-1">
+                                                                                        <Check className="h-3.5 w-3.5 stroke-[2.75]" />
+                                                                                        <span className="max-w-[76px] truncate text-[10px] font-medium">
+                                                                                            {shift.shift_name}
+                                                                                        </span>
+                                                                                    </div>
+                                                                                    <div className="text-muted-foreground font-mono text-[10px]">
+                                                                                        {shift.shift_start.substring(0, 5)}–{shift.shift_end?.substring(0, 5)}
+                                                                                    </div>
+                                                                                </div>
+                                                                            ) : canManageRoster ? (
+                                                                                <div className="border-border text-muted-foreground hover:border-primary/50 flex min-h-[54px] items-center justify-center rounded-md border border-dashed p-2 text-[11px]">
+                                                                                    + Add
+                                                                                </div>
+                                                                            ) : (
+                                                                                <span className="text-muted-foreground text-xs">—</span>
+                                                                            )}
+
+                                                                            {canManageRoster && quickEditMode && (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    title="Edit shift hours, duty label, or lunch break"
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        handleOpenCell(employee, day.date, shift);
+                                                                                    }}
+                                                                                    className="bg-background/90 text-muted-foreground hover:text-foreground border-border absolute top-2 right-2 rounded border p-0.5 opacity-0 shadow-xs transition-opacity group-hover:opacity-100"
+                                                                                >
+                                                                                    <Pencil className="h-3 w-3" />
+                                                                                </button>
+                                                                            )}
+                                                                        </TableCell>
+                                                                    );
+                                                                })}
+
+                                                                {/* Weekly Lunch Break column */}
+                                                                <TableCell className="border-border border-l px-2 py-1.5 text-center">
+                                                                    {canManageRoster ? (
+                                                                        <div className="flex flex-col items-center gap-1">
+                                                                            {lunchLines.length > 1 && (
+                                                                                <div className="text-foreground space-y-0.5 font-mono text-[11px] font-semibold">
+                                                                                    {lunchLines.map((line, idx) => (
+                                                                                        <div key={idx}>{line}</div>
+                                                                                    ))}
+                                                                                </div>
+                                                                            )}
+                                                                            <Select
+                                                                                value={
+                                                                                    lunchLines.length === 1 &&
+                                                                                    LUNCH_PRESETS.some((p) => p.value === singleBreak)
+                                                                                        ? singleBreak
+                                                                                        : DEFAULT_BREAK
+                                                                                }
+                                                                                onValueChange={(val) => handleWeeklyBreakChange(employee.id, val)}
+                                                                            >
+                                                                                <SelectTrigger className="h-7 w-[124px] px-2 font-mono text-[11px]">
+                                                                                    <SelectValue>
+                                                                                        {lunchLines.length > 1
+                                                                                            ? 'Mixed (set all)'
+                                                                                            : lunchLines[0]}
+                                                                                    </SelectValue>
+                                                                                </SelectTrigger>
+                                                                                <SelectContent>
+                                                                                    {LUNCH_PRESETS.map((p) => (
+                                                                                        <SelectItem key={p.value} value={p.value} className="font-mono text-xs">
+                                                                                            {p.label}
+                                                                                        </SelectItem>
+                                                                                    ))}
+                                                                                    <SelectItem value={DEFAULT_BREAK} className="text-xs">
+                                                                                        Employee default
+                                                                                    </SelectItem>
+                                                                                </SelectContent>
+                                                                            </Select>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <div className="space-y-0.5 font-mono text-xs font-medium">
+                                                                            {lunchLines.map((line, idx) => (
+                                                                                <div key={idx}>{line}</div>
+                                                                            ))}
+                                                                        </div>
+                                                                    )}
+                                                                </TableCell>
+                                                            </TableRow>
+                                                        );
+                                                    })}
+                                                </React.Fragment>
+                                            ));
+                                        })()
                                     )}
                                 </TableBody>
                             </Table>
@@ -760,6 +1068,44 @@ export default function ShiftRosterPage({
                                                 />
                                             </div>
                                         </div>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div className="space-y-1.5">
+                                                <Label htmlFor="break_start" className="text-xs font-medium">
+                                                    Lunch Break (1 hr)
+                                                </Label>
+                                                <Select
+                                                    value={formState.break_start || DEFAULT_BREAK}
+                                                    onValueChange={(val) =>
+                                                        setFormState({ ...formState, break_start: val === DEFAULT_BREAK ? '' : val })
+                                                    }
+                                                >
+                                                    <SelectTrigger id="break_start">
+                                                        <SelectValue placeholder="Employee default" />
+                                                    </SelectTrigger>
+                                                    <SelectContent>
+                                                        <SelectItem value={DEFAULT_BREAK}>Employee default</SelectItem>
+                                                        {LUNCH_PRESETS.map((p) => (
+                                                            <SelectItem key={p.value} value={p.value}>
+                                                                {p.label}
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                            </div>
+
+                                            <div className="space-y-1.5">
+                                                <Label htmlFor="duty_tag" className="flex items-center gap-1 text-xs font-medium">
+                                                    <Sparkles className="h-3.5 w-3.5 text-lime-600" />
+                                                    Special Duty (Green)
+                                                </Label>
+                                                <Input
+                                                    id="duty_tag"
+                                                    placeholder="Leave blank, or e.g. Duty / OIC / Cashier"
+                                                    value={formState.duty_tag}
+                                                    onChange={(e) => setFormState({ ...formState, duty_tag: e.target.value })}
+                                                />
+                                            </div>
+                                        </div>
                                     </>
                                 )}
 
@@ -776,18 +1122,35 @@ export default function ShiftRosterPage({
                                 </div>
                             </div>
 
-                            <DialogFooter>
-                                <Button type="button" variant="outline" onClick={() => setIsShiftModalOpen(false)} disabled={isSubmitting}>
-                                    Cancel
-                                </Button>
-                                <Button type="submit" disabled={isSubmitting}>
-                                    {isSubmitting ? 'Saving...' : 'Save Shift'}
-                                </Button>
+                            <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-between">
+                                <div>
+                                    {editingRosterId && (
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            onClick={handleResetToNormal}
+                                            disabled={isSubmitting}
+                                            className="text-muted-foreground hover:text-foreground gap-1.5"
+                                        >
+                                            <RotateCcw className="h-3.5 w-3.5" />
+                                            Reset to normal
+                                        </Button>
+                                    )}
+                                </div>
+                                <div className="flex justify-end gap-2">
+                                    <Button type="button" variant="outline" onClick={() => setIsShiftModalOpen(false)} disabled={isSubmitting}>
+                                        Cancel
+                                    </Button>
+                                    <Button type="submit" disabled={isSubmitting}>
+                                        {isSubmitting ? 'Saving...' : 'Save Shift'}
+                                    </Button>
+                                </div>
                             </DialogFooter>
                         </form>
                     </DialogContent>
                 </Dialog>
             )}
+            <PrintScheduleDialog open={isPrintOpen} onOpenChange={setIsPrintOpen} days={days} rows={filteredMatrix} />
         </AppLayout>
     );
 }

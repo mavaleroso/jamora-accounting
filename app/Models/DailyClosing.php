@@ -36,7 +36,7 @@ class DailyClosing extends Model
     protected function casts(): array
     {
         return [
-            'closing_date' => 'date',
+            'closing_date' => 'date:Y-m-d',
             'cash_collected' => 'decimal:2',
             'cheque_collected' => 'decimal:2',
             'pdc_collected' => 'decimal:2',

@@ -23,8 +23,8 @@ class Invoice extends Model
     protected function casts(): array
     {
         return [
-            'invoice_date' => 'date',
-            'due_date' => 'date',
+            'invoice_date' => 'date:Y-m-d',
+            'due_date' => 'date:Y-m-d',
             'is_senior_pwd' => 'boolean',
             'is_vat_exempt' => 'boolean',
             'is_opening_balance' => 'boolean',

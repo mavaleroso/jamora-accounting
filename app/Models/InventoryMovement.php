@@ -37,7 +37,7 @@ class InventoryMovement extends Model
             'quantity' => 'integer',
             'unit_cost' => 'decimal:2',
             'total_cost' => 'decimal:2',
-            'occurred_on' => 'date',
+            'occurred_on' => 'date:Y-m-d',
         ];
     }
 

@@ -43,7 +43,7 @@ class ComplianceItem extends Model
     protected function casts(): array
     {
         return [
-            'due_date' => 'date',
+            'due_date' => 'date:Y-m-d',
             'amount' => 'decimal:2',
             'prepared_at' => 'datetime',
             'submitted_at' => 'datetime',

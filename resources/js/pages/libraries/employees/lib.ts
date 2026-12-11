@@ -293,8 +293,18 @@ export const labelOf = (list: { value: string; label: string }[], value?: string
 
 export const fullName = (e: Pick<Employee, 'name' | 'firstname' | 'lastname'>) => e.name ?? `${e.firstname} ${e.lastname}`;
 
-/** "2026-01-15T00:00:00.000000Z" → "2026-01-15" */
-export const toDateInput = (value?: string | null) => (value ? value.slice(0, 10) : '');
+/** "2026-01-15" or "2026-01-14T16:00:00.000000Z" → local "2026-01-15" */
+export const toDateInput = (value?: string | null) => {
+    if (!value) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    if (value.includes('T')) {
+        const d = new Date(value);
+        if (!Number.isNaN(d.getTime())) {
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
+    }
+    return value.slice(0, 10);
+};
 
 const parseDate = (value?: string | null) => {
     const v = toDateInput(value);

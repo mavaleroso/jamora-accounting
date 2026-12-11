@@ -31,8 +31,8 @@ class SyncRun extends Model
         return [
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
-            'from_date' => 'date',
-            'to_date' => 'date',
+            'from_date' => 'date:Y-m-d',
+            'to_date' => 'date:Y-m-d',
             'processed' => 'integer',
             'created_entries' => 'integer',
             'skipped' => 'integer',

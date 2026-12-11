@@ -6,6 +6,7 @@ import Heading from '@/components/heading';
 import { useConfirm } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { todayIso } from '@/components/finance/format';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -161,7 +162,7 @@ export default function JournalEntryFormPage({
         journalEntry?.journal_id ? String(journalEntry.journal_id) : '',
     );
     const [entryDate, setEntryDate] = React.useState(
-        journalEntry?.entry_date ?? new Date().toISOString().slice(0, 10),
+        journalEntry?.entry_date ?? todayIso(),
     );
     const [reference, setReference] = React.useState(journalEntry?.reference ?? '');
     const [memo, setMemo] = React.useState(journalEntry?.memo ?? '');

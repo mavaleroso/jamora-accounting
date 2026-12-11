@@ -22,8 +22,8 @@ class Bill extends Model
     protected function casts(): array
     {
         return [
-            'bill_date' => 'date',
-            'due_date' => 'date',
+            'bill_date' => 'date:Y-m-d',
+            'due_date' => 'date:Y-m-d',
             'subtotal' => 'decimal:2',
             'vat_amount' => 'decimal:2',
             'total_amount' => 'decimal:2',

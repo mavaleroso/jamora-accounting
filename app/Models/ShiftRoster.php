@@ -23,8 +23,10 @@ class ShiftRoster extends Model
         'shift_start',
         'shift_end',
         'break_minutes',
+        'break_start',
         'grace_minutes',
         'is_rest_day',
+        'duty_tag',
         'status',
         'published_at',
         'published_by',
@@ -34,7 +36,7 @@ class ShiftRoster extends Model
     protected function casts(): array
     {
         return [
-            'roster_date' => 'date',
+            'roster_date' => 'date:Y-m-d',
             'is_rest_day' => 'boolean',
             'break_minutes' => 'integer',
             'grace_minutes' => 'integer',

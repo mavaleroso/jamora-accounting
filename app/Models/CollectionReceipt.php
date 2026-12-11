@@ -39,8 +39,8 @@ class CollectionReceipt extends Model
     protected function casts(): array
     {
         return [
-            'receipt_date' => 'date',
-            'cheque_date' => 'date',
+            'receipt_date' => 'date:Y-m-d',
+            'cheque_date' => 'date:Y-m-d',
             'amount_received' => 'decimal:2',
             'tax_withheld' => 'decimal:2',
             'bir_2307_received' => 'boolean',

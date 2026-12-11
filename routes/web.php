@@ -426,6 +426,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::controller(ShiftRosterController::class)->prefix('roster')->name('roster.')->group(function () {
             Route::get('/', 'index')->name('index')->middleware('permission:roster.view|payroll.view');
             Route::post('/', 'store')->name('store')->middleware('permission:roster.manage');
+            Route::post('quick-toggle', 'quickToggle')->name('quick-toggle')->middleware('permission:roster.manage');
+            Route::post('weekly-break', 'setWeeklyBreak')->name('weekly-break')->middleware('permission:roster.manage');
             Route::post('publish', 'publish')->name('publish')->middleware('permission:roster.manage');
             Route::post('copy-previous-week', 'copyPreviousWeek')->name('copy-previous')->middleware('permission:roster.manage');
             // Shifts are added and edited in Libraries › Shifts.

@@ -79,7 +79,7 @@ class ShiftRosterController extends Controller
             ])
             ->orderBy('lastname')
             ->orderBy('firstname')
-            ->get(['id', 'entity_id', 'employee_code', 'firstname', 'lastname', 'position', 'default_shift_template_id', 'rest_days']);
+            ->get(['id', 'entity_id', 'employee_code', 'firstname', 'lastname', 'position', 'default_shift_template_id', 'rest_days', 'break_start']);
 
         // Active shift libraries per company (and the current company's for quick reference).
         $allTemplates = ShiftTemplate::query()
@@ -159,13 +159,16 @@ class ShiftRosterController extends Controller
 
                     $empShifts[$dateStr] = [
                         'id' => $shift->id,
+                        'is_custom' => true,
                         'shift_template_id' => $shift->shift_template_id,
                         'shift_name' => $shift->shift_name,
                         'shift_start' => $shift->shift_start,
                         'shift_end' => $shift->shift_end,
                         'break_minutes' => $shift->break_minutes,
+                        'break_start' => $shift->break_start,
                         'grace_minutes' => $shift->grace_minutes,
                         'is_rest_day' => (bool) $shift->is_rest_day,
+                        'duty_tag' => $shift->duty_tag,
                         'status' => $shift->status,
                         'notes' => $shift->notes,
                         'leave_conflict' => $leaveConflict ? [
@@ -178,14 +181,17 @@ class ShiftRosterController extends Controller
                     $default = $companyDefault;
                     $empShifts[$dateStr] = [
                         'id' => null,
+                        'is_custom' => false,
                         'shift_template_id' => $defaultTpl?->id ?? $default['id'],
                         'shift_name' => $isEmployeeRestDay ? 'Rest Day' : ($defaultTpl?->name ?? $default['name']),
                         'shift_start' => $isEmployeeRestDay ? null : ($defaultTpl?->start_time ?? $default['start']),
                         'shift_end' => $isEmployeeRestDay ? null : ($defaultTpl?->end_time ?? $default['end']),
                         'break_minutes' => $defaultTpl?->break_minutes ?? $default['break_minutes'],
+                        'break_start' => null,
                         'grace_minutes' => $defaultTpl?->grace_minutes ?? $default['grace_minutes'],
                         'is_rest_day' => $isEmployeeRestDay,
-                        'status' => 'draft',
+                        'duty_tag' => null,
+                        'status' => 'normal',
                         'notes' => null,
                         'leave_conflict' => $leaveConflict ? [
                             'type' => $leaveConflict->type?->name ?? 'Leave',
@@ -195,14 +201,28 @@ class ShiftRosterController extends Controller
                 }
             }
 
+            $weeklyBreaks = collect($empShifts)
+                ->filter(fn (array $s) => ! $s['is_rest_day'])
+                ->map(fn (array $s) => $s['break_start'] ?: $employee->break_start)
+                ->filter()
+                ->map(fn (string $t) => substr($t, 0, 5))
+                ->unique()
+                ->values()
+                ->all();
+
             $rosterMatrix[] = [
                 'employee' => [
                     'id' => $employee->id,
                     'entity_id' => $employee->entity_id,
                     'entity' => $employee->entity ? $employee->entity->only(['id', 'code', 'name']) : null,
+                    'schedule_group' => $employee->entity?->code === 'AL_JAMORA' ? 'ALJO' : 'CENTRO',
                     'code' => $employee->employee_code,
+                    'firstname' => $employee->firstname,
+                    'lastname' => $employee->lastname,
                     'name' => $employee->name,
                     'position' => $employee->position,
+                    'break_start' => $employee->break_start ? substr((string) $employee->break_start, 0, 5) : null,
+                    'weekly_breaks' => $weeklyBreaks,
                 ],
                 'shifts' => $empShifts,
             ];
@@ -262,7 +282,7 @@ class ShiftRosterController extends Controller
             ->where('employee_id', $employee->id)
             ->where('status', ShiftRoster::STATUS_PUBLISHED)
             ->whereBetween('roster_date', [$from, $to])
-            ->get(['id', 'roster_date', 'notes', 'published_at'])
+            ->get(['id', 'roster_date', 'duty_tag', 'notes', 'published_at'])
             ->keyBy(fn (ShiftRoster $r) => $r->roster_date->toDateString());
 
         $leaves = LeaveRequest::query()
@@ -317,6 +337,7 @@ class ShiftRosterController extends Controller
                 'break_end' => $schedule->breakEnd,
                 'grace_minutes' => $schedule->isRestDay ? 0 : $schedule->graceMinutes,
                 'is_rest_day' => $schedule->isRestDay,
+                'duty_tag' => $schedule->isRestDay ? null : $roster?->duty_tag,
                 'source' => $schedule->source,
                 'scheduled_minutes' => $minutes,
                 'notes' => $roster?->notes,
@@ -377,8 +398,10 @@ class ShiftRosterController extends Controller
             'shift_start' => ['nullable', 'date_format:H:i,H:i:s'],
             'shift_end' => ['nullable', 'date_format:H:i,H:i:s'],
             'break_minutes' => ['nullable', 'integer', 'min:0', 'max:240'],
+            'break_start' => ['nullable', 'date_format:H:i,H:i:s'],
             'grace_minutes' => ['nullable', 'integer', 'min:0', 'max:60'],
             'is_rest_day' => ['boolean'],
+            'duty_tag' => ['nullable', 'string', 'max:60'],
             'status' => ['nullable', 'in:draft,published'],
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
@@ -392,7 +415,13 @@ class ShiftRosterController extends Controller
         $startTime = $isRestDay ? null : ($validated['shift_start'] ?? $template?->start_time ?? $default['start']);
         $endTime = $isRestDay ? null : ($validated['shift_end'] ?? $template?->end_time ?? $default['end']);
         $breakMin = $isRestDay ? 0 : ($validated['break_minutes'] ?? $template?->break_minutes ?? $default['break_minutes']);
+        $breakStart = $isRestDay || blank($validated['break_start'] ?? null)
+            ? null
+            : Carbon::parse($validated['break_start'])->format('H:i:s');
         $graceMin = $isRestDay ? 0 : ($validated['grace_minutes'] ?? $template?->grace_minutes ?? $default['grace_minutes']);
+        $dutyTag = $isRestDay || blank($validated['duty_tag'] ?? null)
+            ? null
+            : trim((string) $validated['duty_tag']);
 
         ShiftRoster::withoutEntityScope()->updateOrCreate(
             [
@@ -406,8 +435,10 @@ class ShiftRosterController extends Controller
                 'shift_start' => $startTime ? Carbon::parse($startTime)->format('H:i:s') : null,
                 'shift_end' => $endTime ? Carbon::parse($endTime)->format('H:i:s') : null,
                 'break_minutes' => $breakMin,
+                'break_start' => $breakStart,
                 'grace_minutes' => $graceMin,
                 'is_rest_day' => $isRestDay,
+                'duty_tag' => $dutyTag,
                 'status' => $status,
                 'published_at' => $status === ShiftRoster::STATUS_PUBLISHED ? now() : null,
                 'published_by' => $status === ShiftRoster::STATUS_PUBLISHED ? $request->user()?->id : null,
@@ -417,6 +448,209 @@ class ShiftRosterController extends Controller
         $this->recomputeDays((int) $validated['employee_id'], $validated['roster_date'], $validated['roster_date'], [$targetEntityId]);
 
         return redirect()->back()->with('status', 'Shift updated successfully.');
+    }
+
+    /**
+     * Quick one-click cell toggle between Work, Special Duty (highlighted), and Day-Off.
+     */
+    public function quickToggle(Request $request, EntityContext $entityContext): RedirectResponse
+    {
+        $companyIds = $this->allowedCompanyIds($request, $entityContext);
+
+        $validated = $request->validate([
+            'employee_id' => ['required', Rule::exists('employees', 'id')->whereIn('entity_id', $companyIds)],
+            'roster_date' => ['required', 'date'],
+            'mode' => ['required', Rule::in(['work', 'duty', 'rest'])],
+            'duty_tag' => ['nullable', 'string', 'max:60'],
+        ]);
+
+        $employee = Employee::query()
+            ->withoutEntityScope()
+            ->whereIn('entity_id', $companyIds)
+            ->with(['defaultShiftTemplate' => fn ($q) => $q->withoutGlobalScope('entity')])
+            ->findOrFail((int) $validated['employee_id']);
+
+        $dateStr = Carbon::parse($validated['roster_date'])->toDateString();
+        $this->assertDayOpen($employee->id, $dateStr);
+
+        $existing = ShiftRoster::query()
+            ->withoutEntityScope()
+            ->where('employee_id', $employee->id)
+            ->whereDate('roster_date', $dateStr)
+            ->first();
+
+        $default = ShiftTemplate::defaultShift($employee->entity_id);
+        $defaultTpl = $employee->defaultShiftTemplate;
+        $isRestDay = $validated['mode'] === 'rest';
+        $dutyTag = $validated['mode'] === 'duty'
+            ? (trim((string) ($validated['duty_tag'] ?? '')) ?: 'Duty')
+            : null;
+
+        // If toggling back to a plain working day that matches the employee's normal schedule,
+        // remove any custom override so the day retains their normal shift and rest-day rules.
+        $isNormallyRest = in_array(Carbon::parse($dateStr)->dayOfWeek, $employee->restDayNumbers(), true);
+        if (
+            ! $isRestDay
+            && $dutyTag === null
+            && ! $isNormallyRest
+            && $existing
+            && blank($existing->break_start)
+            && blank($existing->notes)
+            && ($existing->is_rest_day || $this->matchesNormalShift($existing, $defaultTpl, $default))
+        ) {
+            $existing->delete();
+            $this->recomputeDays($employee->id, $dateStr, $dateStr, [$employee->entity_id]);
+
+            return redirect()->back();
+        }
+
+        $templateId = $isRestDay ? null : ($existing?->shift_template_id ?? $defaultTpl?->id ?? $default['id']);
+        $shiftName = $isRestDay
+            ? 'Rest Day'
+            : (($existing && ! $existing->is_rest_day && $existing->shift_name) ? $existing->shift_name : ($defaultTpl?->name ?? $default['name']));
+        $shiftStart = $isRestDay
+            ? null
+            : (($existing && ! $existing->is_rest_day && $existing->shift_start) ? $existing->shift_start : ($defaultTpl?->start_time ?? $default['start']));
+        $shiftEnd = $isRestDay
+            ? null
+            : (($existing && ! $existing->is_rest_day && $existing->shift_end) ? $existing->shift_end : ($defaultTpl?->end_time ?? $default['end']));
+        $breakMinutes = $isRestDay
+            ? 0
+            : (($existing && ! $existing->is_rest_day && $existing->break_minutes !== null) ? $existing->break_minutes : ($defaultTpl?->break_minutes ?? $default['break_minutes']));
+        $graceMinutes = $isRestDay
+            ? 0
+            : (($existing && ! $existing->is_rest_day && $existing->grace_minutes !== null) ? $existing->grace_minutes : ($defaultTpl?->grace_minutes ?? $default['grace_minutes']));
+
+        ShiftRoster::withoutEntityScope()->updateOrCreate(
+            [
+                'employee_id' => $employee->id,
+                'roster_date' => $dateStr,
+            ],
+            [
+                'entity_id' => $employee->entity_id,
+                'shift_template_id' => $templateId,
+                'shift_name' => $shiftName,
+                'shift_start' => $shiftStart ? Carbon::parse($shiftStart)->format('H:i:s') : null,
+                'shift_end' => $shiftEnd ? Carbon::parse($shiftEnd)->format('H:i:s') : null,
+                'break_minutes' => $breakMinutes,
+                'break_start' => $isRestDay ? null : $existing?->break_start,
+                'grace_minutes' => $graceMinutes,
+                'is_rest_day' => $isRestDay,
+                'duty_tag' => $dutyTag,
+                'status' => ShiftRoster::STATUS_PUBLISHED,
+                'published_at' => now(),
+                'published_by' => $request->user()?->id,
+                'notes' => $existing?->notes,
+            ]
+        );
+
+        $this->recomputeDays($employee->id, $dateStr, $dateStr, [$employee->entity_id]);
+
+        return redirect()->back();
+    }
+
+    /**
+     * Set or clear an employee's lunch break override across every open working day in the week.
+     */
+    public function setWeeklyBreak(Request $request, EntityContext $entityContext): RedirectResponse
+    {
+        $companyIds = $this->allowedCompanyIds($request, $entityContext);
+
+        $validated = $request->validate([
+            'employee_id' => ['required', Rule::exists('employees', 'id')->whereIn('entity_id', $companyIds)],
+            'week_start' => ['required', 'date'],
+            'break_start' => ['nullable', 'date_format:H:i,H:i:s'],
+        ]);
+
+        $employee = Employee::query()
+            ->withoutEntityScope()
+            ->whereIn('entity_id', $companyIds)
+            ->with(['defaultShiftTemplate' => fn ($q) => $q->withoutGlobalScope('entity')])
+            ->findOrFail((int) $validated['employee_id']);
+
+        $startOfWeek = Carbon::parse($validated['week_start'])->startOfWeek();
+        $endOfWeek = (clone $startOfWeek)->endOfWeek();
+        $breakStart = blank($validated['break_start'] ?? null)
+            ? null
+            : Carbon::parse($validated['break_start'])->format('H:i:s');
+
+        $lockedDates = DtrEntry::query()
+            ->withoutEntityScope()
+            ->where('employee_id', $employee->id)
+            ->whereBetween('work_date', [$startOfWeek->toDateString(), $endOfWeek->toDateString()])
+            ->where('status', DtrEntry::STATUS_LOCKED)
+            ->pluck('work_date')
+            ->map(fn ($d) => Carbon::parse($d)->toDateString())
+            ->all();
+
+        $existingByDate = ShiftRoster::query()
+            ->withoutEntityScope()
+            ->where('employee_id', $employee->id)
+            ->whereBetween('roster_date', [$startOfWeek->toDateString(), $endOfWeek->toDateString()])
+            ->get()
+            ->keyBy(fn (ShiftRoster $r) => $r->roster_date->toDateString());
+
+        $restDays = $employee->restDayNumbers();
+        $default = ShiftTemplate::defaultShift($employee->entity_id);
+        $defaultTpl = $employee->defaultShiftTemplate;
+
+        for ($i = 0; $i < 7; $i++) {
+            $day = (clone $startOfWeek)->addDays($i);
+            $dateStr = $day->toDateString();
+            if (in_array($dateStr, $lockedDates, true)) {
+                continue;
+            }
+
+            $existing = $existingByDate->get($dateStr);
+            if ($existing) {
+                $newBreak = $existing->is_rest_day ? null : $breakStart;
+                $isNormallyRest = in_array($day->dayOfWeek, $restDays, true);
+                if (
+                    $newBreak === null
+                    && $existing->is_rest_day === $isNormallyRest
+                    && blank($existing->duty_tag)
+                    && blank($existing->notes)
+                    && ($existing->is_rest_day || $this->matchesNormalShift($existing, $defaultTpl, $default))
+                ) {
+                    $existing->delete();
+                } else {
+                    $existing->update(['break_start' => $newBreak]);
+                }
+
+                continue;
+            }
+
+            if ($breakStart === null) {
+                continue;
+            }
+
+            $isRestDay = in_array($day->dayOfWeek, $restDays, true);
+            if ($isRestDay) {
+                continue;
+            }
+
+            ShiftRoster::withoutEntityScope()->create([
+                'entity_id' => $employee->entity_id,
+                'employee_id' => $employee->id,
+                'roster_date' => $dateStr,
+                'shift_template_id' => $defaultTpl?->id ?? $default['id'],
+                'shift_name' => $defaultTpl?->name ?? $default['name'],
+                'shift_start' => Carbon::parse($defaultTpl?->start_time ?? $default['start'])->format('H:i:s'),
+                'shift_end' => Carbon::parse($defaultTpl?->end_time ?? $default['end'])->format('H:i:s'),
+                'break_minutes' => $defaultTpl?->break_minutes ?? $default['break_minutes'],
+                'break_start' => $breakStart,
+                'grace_minutes' => $defaultTpl?->grace_minutes ?? $default['grace_minutes'],
+                'is_rest_day' => false,
+                'duty_tag' => null,
+                'status' => ShiftRoster::STATUS_PUBLISHED,
+                'published_at' => now(),
+                'published_by' => $request->user()?->id,
+            ]);
+        }
+
+        $this->recomputeDays($employee->id, $startOfWeek->toDateString(), $endOfWeek->toDateString(), [$employee->entity_id]);
+
+        return redirect()->back()->with('status', 'Weekly lunch break updated.');
     }
 
     public function publish(Request $request, EntityContext $entityContext): RedirectResponse
@@ -496,8 +730,10 @@ class ShiftRosterController extends Controller
                     'shift_start' => $src->shift_start,
                     'shift_end' => $src->shift_end,
                     'break_minutes' => $src->break_minutes,
+                    'break_start' => $src->break_start,
                     'grace_minutes' => $src->grace_minutes,
                     'is_rest_day' => $src->is_rest_day,
+                    'duty_tag' => $src->duty_tag,
                     'status' => ShiftRoster::STATUS_DRAFT, // pasted as draft so manager can review before publish
                     'notes' => $src->notes ? "Copied: {$src->notes}" : 'Copied from previous week',
                 ]
@@ -505,6 +741,21 @@ class ShiftRosterController extends Controller
         }
 
         return redirect()->back()->with('status', 'Previous week roster copied as drafts. Review and publish when ready.');
+    }
+
+    /**
+     * Whether a custom roster row has the exact same shift hours as the employee's normal shift.
+     *
+     * @param  array{id: int|null, name: string, start: string, end: string, break_minutes: int, grace_minutes: int}  $default
+     */
+    private function matchesNormalShift(ShiftRoster $roster, ?ShiftTemplate $defaultTpl, array $default): bool
+    {
+        $normalStart = Carbon::parse($defaultTpl?->start_time ?? $default['start'])->format('H:i:s');
+        $normalEnd = Carbon::parse($defaultTpl?->end_time ?? $default['end'])->format('H:i:s');
+
+        return $roster->shift_start === $normalStart
+            && $roster->shift_end === $normalEnd
+            && (int) $roster->break_minutes === (int) ($defaultTpl?->break_minutes ?? $default['break_minutes']);
     }
 
     /**

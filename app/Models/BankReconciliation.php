@@ -16,7 +16,7 @@ class BankReconciliation extends Model
     protected function casts(): array
     {
         return [
-            'statement_date' => 'date',
+            'statement_date' => 'date:Y-m-d',
             'beginning_balance' => 'decimal:2',
             'statement_ending_balance' => 'decimal:2',
             'cleared_balance' => 'decimal:2',

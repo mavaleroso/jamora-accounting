@@ -37,6 +37,7 @@ type Day = {
     break_end: string | null;
     grace_minutes: number;
     is_rest_day: boolean;
+    duty_tag?: string | null;
     source: 'roster' | 'template' | 'default';
     scheduled_minutes: number;
     notes: string | null;
@@ -215,6 +216,14 @@ function DayRow({ day, can }: { day: Day; can: Props['can'] }) {
             <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                     <p className={cn('text-base font-semibold', offAllDay && 'text-muted-foreground')}>{headline}</p>
+                    {day.duty_tag && !day.is_rest_day && (
+                        <Badge
+                            variant="outline"
+                            className="border-lime-700/40 bg-[#92d050]/80 text-neutral-950 dark:bg-[#70ad47]/80 dark:text-white"
+                        >
+                            {day.duty_tag}
+                        </Badge>
+                    )}
                     {day.recently_updated && (
                         <Badge variant="outline" className={cn('gap-1', TONE.amber)}>
                             <BellDot className="size-3" /> Updated

@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { TextCombobox } from '@/components/ui/text-combobox';
+import { todayIso } from '@/components/finance/format';
 import { formatPhpCurrency } from '@/lib/currency';
 import { cn } from '@/lib/utils';
 import { useForm } from '@inertiajs/react';
@@ -210,7 +211,7 @@ function initialData(employee: Employee | null, policy: Policy, leaveTypes: Leav
         department: employee?.department ?? '',
         employment_type: employee?.employment_type ?? 'probationary',
         employment_status: employee?.employment_status ?? 'active',
-        hire_date: toDateInput(employee?.hire_date) || (employee ? '' : new Date().toISOString().slice(0, 10)),
+        hire_date: toDateInput(employee?.hire_date) || (employee ? '' : todayIso()),
         regularization_date: toDateInput(employee?.regularization_date),
         separation_date: toDateInput(employee?.separation_date),
         rest_days: employee ? (employee.rest_days ?? []) : policy.defaultRestDays,
@@ -469,7 +470,7 @@ function EmployeeForm({
     }, [departments, data.department]);
     const tabIndex = TABS.findIndex((t) => t.id === tab);
     const years = age(data.birth_date);
-    const latestBirthDate = addMonths(new Date().toISOString().slice(0, 10), -12 * MIN_WORKING_AGE) ?? undefined;
+    const latestBirthDate = addMonths(todayIso(), -12 * MIN_WORKING_AGE) ?? undefined;
 
     const fileInput = React.useRef<HTMLInputElement>(null);
     const [dragging, setDragging] = React.useState(false);

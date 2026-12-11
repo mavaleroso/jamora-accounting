@@ -18,7 +18,7 @@ class BillPayment extends Model
     protected function casts(): array
     {
         return [
-            'paid_date' => 'date',
+            'paid_date' => 'date:Y-m-d',
             'amount' => 'decimal:2',
         ];
     }

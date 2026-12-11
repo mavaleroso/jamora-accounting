@@ -26,8 +26,8 @@ class EmployeeBenefit extends Model
         return [
             'employee_share' => 'decimal:2',
             'employer_share' => 'decimal:2',
-            'effective_date' => 'date',
-            'end_date' => 'date',
+            'effective_date' => 'date:Y-m-d',
+            'end_date' => 'date:Y-m-d',
             'review_flagged_at' => 'datetime',
         ];
     }

@@ -63,7 +63,7 @@ class AttendanceCalculator
                 (int) ($roster->grace_minutes ?? 5),
                 (bool) $roster->is_rest_day,
                 'roster',
-            ));
+            ), $roster->break_start);
         }
 
         $isRestDay = in_array($date->dayOfWeek, $employee->restDayNumbers(), true);
@@ -100,14 +100,15 @@ class AttendanceCalculator
     }
 
     /**
-     * The schedule with the employee's preset break (exactly an hour), when the day's shift has a break and the
-     * preset fits within it.
+     * The schedule with the effective preset break (roster override, else the employee's preset — exactly an hour),
+     * when the day's shift has a break and the preset fits within it.
      */
-    protected function withPresetBreak(Employee $employee, WorkSchedule $schedule): WorkSchedule
+    protected function withPresetBreak(Employee $employee, WorkSchedule $schedule, ?string $overrideBreakStart = null): WorkSchedule
     {
+        $breakStart = $overrideBreakStart ?? $employee->break_start;
         $window = $schedule->isRestDay || $schedule->breakMinutes <= 0
             ? null
-            : WorkSchedule::fitBreak($employee->break_start, $schedule->start, $schedule->end, WorkSchedule::presetBreakMinutes());
+            : WorkSchedule::fitBreak($breakStart, $schedule->start, $schedule->end, WorkSchedule::presetBreakMinutes());
 
         return $window === null ? $schedule : new WorkSchedule(
             $schedule->rosterId,

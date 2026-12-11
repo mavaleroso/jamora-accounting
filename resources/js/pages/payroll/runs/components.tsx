@@ -1,5 +1,6 @@
 import { useConfirm } from '@/components/confirm-dialog';
 import InputError from '@/components/input-error';
+import { todayIso } from '@/components/finance/format';
 import { PersonAvatar } from '@/components/person-avatar';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -518,7 +519,7 @@ export function ReleaseDialog({
 }) {
     const active = bankAccounts.filter((b) => b.is_active);
     const form = useForm({
-        paid_on: payDate ?? new Date().toISOString().slice(0, 10),
+        paid_on: payDate ?? todayIso(),
         // Only for employees without a payroll bank (cash or cheque).
         bank_account_id: active[0] ? String(active[0].id) : '',
     });

@@ -32,10 +32,10 @@ class Employee extends Model
     protected function casts(): array
     {
         return [
-            'birth_date' => 'date',
-            'hire_date' => 'date',
-            'regularization_date' => 'date',
-            'separation_date' => 'date',
+            'birth_date' => 'date:Y-m-d',
+            'hire_date' => 'date:Y-m-d',
+            'regularization_date' => 'date:Y-m-d',
+            'separation_date' => 'date:Y-m-d',
             'basic_pay' => 'decimal:2',
             'dependents' => 'integer',
             'leave_credits' => 'decimal:2',

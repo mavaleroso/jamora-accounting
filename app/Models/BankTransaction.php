@@ -19,7 +19,7 @@ class BankTransaction extends Model
     protected function casts(): array
     {
         return [
-            'txn_date' => 'date',
+            'txn_date' => 'date:Y-m-d',
             'amount' => 'decimal:2',
             'is_cleared' => 'boolean',
             'cleared_at' => 'datetime',

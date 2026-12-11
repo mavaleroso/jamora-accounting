@@ -49,7 +49,7 @@ class PayrollRun extends Model
             'approved_at' => 'datetime',
             'posted_at' => 'datetime',
             'paid_at' => 'datetime',
-            'paid_on' => 'date',
+            'paid_on' => 'date:Y-m-d',
             'voided_at' => 'datetime',
         ];
     }

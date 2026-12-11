@@ -19,7 +19,7 @@ class InvoicePayment extends Model
     protected function casts(): array
     {
         return [
-            'paid_date' => 'date',
+            'paid_date' => 'date:Y-m-d',
             'amount' => 'decimal:2',
             'tax_withheld' => 'decimal:2',
             'amount_applied' => 'decimal:2',
