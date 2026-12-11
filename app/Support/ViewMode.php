@@ -23,10 +23,25 @@ class ViewMode
     /** @var array<int, int|null> user id => the company of their employee record, null when they have none */
     private array $employeeCompany = [];
 
-    /** Admins with an employee record can switch between the admin and the employee view. */
+    /**
+     * Users holding the Employee role alongside any other role (e.g. Accountant + Employee) can switch between their
+     * workspace view and the employee POV GUI. Admins with a linked employee record can also switch.
+     */
     public function canSwitch(?User $user): bool
     {
-        return $user !== null && $user->hasRole(RoleEnum::Admin->value) && $this->employeeCompanyId($user) !== null;
+        if ($user === null) {
+            return false;
+        }
+
+        $roleNames = $user->getRoleNames();
+        $hasEmployeeRole = $roleNames->contains(RoleEnum::Employee->value);
+        $hasOtherRole = $roleNames->contains(fn (string $name) => $name !== RoleEnum::Employee->value);
+
+        if ($hasEmployeeRole && $hasOtherRole) {
+            return true;
+        }
+
+        return $roleNames->contains(RoleEnum::Admin->value) && $this->employeeCompanyId($user) !== null;
     }
 
     /** The view in use, or null when the user has only one. */

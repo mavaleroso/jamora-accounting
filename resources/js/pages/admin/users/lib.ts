@@ -73,8 +73,17 @@ export function extrasOnly(direct: string[] | undefined, rolePermissions: string
     return (direct ?? []).filter((p) => !fromRole.has(p));
 }
 
-export function rolePermissions(roles: RoleOption[], role: string | null | undefined): string[] {
-    return roles.find((r) => r.name === role)?.permissions ?? [];
+export function rolePermissions(roles: RoleOption[], selected: string | string[] | null | undefined): string[] {
+    if (!selected) return [];
+    const names = Array.isArray(selected) ? selected : [selected];
+    const set = new Set<string>();
+    for (const name of names) {
+        const match = roles.find((r) => r.name === name);
+        if (match) {
+            for (const p of match.permissions) set.add(p);
+        }
+    }
+    return [...set];
 }
 
 /** Random password that satisfies the default rules (mixed case, digits, symbol). */

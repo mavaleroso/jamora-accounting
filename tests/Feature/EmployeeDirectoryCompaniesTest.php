@@ -95,3 +95,35 @@ test('a new employee is added to the company picked, with the login\'s access', 
     ($this->as)()->post('/libraries/employees', [...($this->payload)($this->juniza, ['employee_code' => '1111']), 'entity_id' => $this->other->id, 'account' => 'new', 'username' => 'u1111', 'password' => 'Secret-pass-123'])
         ->assertSessionHasErrors('entity_id');
 });
+
+test('an existing employee\'s company can be updated, moving login access and validating code in the target company', function () {
+    $login = User::factory()->create();
+    $login->assignRole('Employee');
+    $login->entities()->attach($this->aj->id, ['is_default' => true]);
+    $this->juniza->update(['user_id' => $login->id]);
+
+    // Move Juniza from A. Jamora Optical to JAM Opticus.
+    ($this->as)()->put("/libraries/employees/{$this->juniza->id}", ($this->payload)($this->juniza, [
+        'entity_id' => $this->jam->id,
+    ]))->assertSessionHasNoErrors();
+
+    expect($this->juniza->fresh()->entity_id)->toBe($this->jam->id)
+        ->and($login->fresh()->entities()->pluck('entities.id')->all())->toBe([$this->jam->id]);
+
+    // Cannot move to a company the user has no access to.
+    ($this->as)()->put("/libraries/employees/{$this->juniza->id}", ($this->payload)($this->juniza, [
+        'entity_id' => $this->other->id,
+    ]))->assertSessionHasErrors('entity_id');
+
+    // Cannot move when the employee code is already taken in the target company.
+    ($this->as)()->put("/libraries/employees/{$this->sheila->id}", ($this->payload)($this->sheila, [
+        'entity_id' => $this->jam->id,
+        'employee_code' => '088', // now taken by Juniza in JAM Opticus
+    ]))->assertSessionHasErrors('employee_code');
+
+    // Cannot move when the employee's login is already linked to another employee in the target company.
+    $this->sheila->update(['user_id' => $login->id, 'entity_id' => $this->aj->id]);
+    ($this->as)()->put("/libraries/employees/{$this->sheila->id}", ($this->payload)($this->sheila, [
+        'entity_id' => $this->jam->id,
+    ]))->assertSessionHasErrors('entity_id');
+});

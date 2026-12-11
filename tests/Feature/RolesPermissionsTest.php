@@ -71,11 +71,11 @@ test('the Admin role cannot lose access administration', function () {
     expect($admin->fresh()->hasPermissionTo('admin.roles-permissions.manage'))->toBeTrue();
 });
 
-test('users are assigned a role, replacing their current one, but not their own', function () {
+test('users are assigned an additional role without replacing their current ones, but not their own', function () {
     $auditor = Role::findByName('Accounting Retainer');
 
     ($this->as)()->post("/admin/roles/{$auditor->id}/assign", ['user_ids' => [$this->other->id]])->assertSessionHasNoErrors();
-    expect($this->other->fresh()->getRoleNames()->all())->toBe(['Accounting Retainer']);
+    expect($this->other->fresh()->getRoleNames()->sort()->values()->all())->toBe(['Accounting Retainer', 'Employee']);
 
     ($this->as)()->post("/admin/roles/{$auditor->id}/assign", ['user_ids' => [$this->admin->id]])->assertSessionHasErrors('user_ids');
     expect($this->admin->fresh()->hasRole('Admin'))->toBeTrue();
@@ -96,14 +96,15 @@ test('the built-in roles are the owner, the accountant, the retainer and employe
     expect(Role::pluck('name')->sort()->values()->all())->toBe(['Accountant', 'Accounting Retainer', 'Admin', 'Employee']);
 });
 
-test('the accountant does the work but the owner signs it off', function () {
+test('the accountant runs finance, payroll, and compliance while HR management and owner sign-offs stay with the owner', function () {
     $accountant = Role::findByName('Accountant');
 
-    foreach (['journals.create', 'journals.post', 'billing.collect', 'ap.pay', 'banks.reconcile', 'payroll.manage', 'compliance.manage', 'portal.view', 'attendance.view', 'attendance.punch', 'roster.view'] as $permission) {
+    foreach (['journals.create', 'journals.post', 'billing.collect', 'ap.pay', 'banks.reconcile', 'payroll.manage', 'payroll.run', 'compliance.manage', 'compliance.verify', 'attendance.view', 'roster.view'] as $permission) {
         expect($accountant->hasPermissionTo($permission))->toBeTrue("Accountant should hold {$permission}");
     }
     foreach ([
-        'journals.approve', 'payroll.run', 'compliance.verify', 'periods.close', 'periods.reopen', 'journals.void',
+        'journals.approve', 'periods.close', 'periods.reopen', 'journals.void',
+        'portal.view', 'attendance.punch', 'leave.file',
         'admin.users.manage', 'admin.roles-permissions.manage', 'admin.audit-trails.view', 'requests.approve', 'requests.manage',
         'libraries.employees.manage', 'libraries.shifts.manage', 'roster.manage', 'attendance.manage', 'evaluations.manage',
     ] as $permission) {

@@ -143,7 +143,7 @@ class RolesController extends Controller
     }
 
     /**
-     * Give one or more users this role (users hold a single role, so it replaces their current one).
+     * Give one or more users this role (adds to any roles they already hold).
      */
     public function assign(Request $request, Role $role): RedirectResponse
     {
@@ -157,7 +157,7 @@ class RolesController extends Controller
             throw ValidationException::withMessages(['user_ids' => 'You cannot change your own role. Ask another administrator.']);
         }
 
-        User::query()->whereIn('id', $ids)->get()->each(fn (User $user) => $user->syncRoles([$role->name]));
+        User::query()->whereIn('id', $ids)->get()->each(fn (User $user) => $user->assignRole($role->name));
         $this->flushPermissionCache();
 
         $n = $ids->count();

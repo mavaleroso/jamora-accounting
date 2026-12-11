@@ -20,7 +20,7 @@ type Props = AccessCatalog & {
 export function ViewUserDialog({ open, onOpenChange, user, isSelf, onEdit, onAccess, onToggleStatus, roles, permissions, modules }: Props) {
     const access = React.useMemo(() => {
         if (!user) return [];
-        const fromRole = new Set(rolePermissions(roles, user.roles?.[0]));
+        const fromRole = new Set(rolePermissions(roles, user.roles));
         const extras = new Set(extrasOnly(user.permissions, [...fromRole]));
         return modules
             .map((m) => ({
@@ -52,7 +52,11 @@ export function ViewUserDialog({ open, onOpenChange, user, isSelf, onEdit, onAcc
                                 @{user.username}
                             </DialogDescription>
                             <div className="flex flex-wrap items-center gap-2">
-                                <RoleBadge role={user.roles?.[0]} />
+                                {user.roles && user.roles.length > 0 ? (
+                                    user.roles.map((r) => <RoleBadge key={r} role={r} />)
+                                ) : (
+                                    <RoleBadge role={null} />
+                                )}
                                 <StatusBadge active={active} />
                                 <span className={cn('text-xs', online ? 'font-medium text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground')}>{online ? '● Online now' : `Last seen ${fmtLastSeen(user.last_seen_at).toLowerCase()}`}</span>
                             </div>

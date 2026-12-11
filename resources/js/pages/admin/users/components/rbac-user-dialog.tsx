@@ -27,8 +27,13 @@ export function RbacUserDialog({ open, onOpenChange, user, roles, permissions, m
                                     <UserAvatar user={user} className="size-8" />
                                     <span className="min-w-0 text-sm">
                                         <span className="block font-medium text-foreground">{user.name}</span>
-                                        <span className="flex items-center gap-1.5 text-xs">
-                                            Currently <RoleBadge role={user.roles?.[0]} />
+                                        <span className="flex flex-wrap items-center gap-1.5 text-xs">
+                                            Currently{' '}
+                                            {user.roles && user.roles.length > 0 ? (
+                                                user.roles.map((r) => <RoleBadge key={r} role={r} />)
+                                            ) : (
+                                                <RoleBadge role={null} />
+                                            )}
                                         </span>
                                     </span>
                                 </div>
@@ -43,21 +48,25 @@ export function RbacUserDialog({ open, onOpenChange, user, roles, permissions, m
 }
 
 function AccessForm({ user, roles, permissions, modules, onDone }: AccessCatalog & { user: UserRow; onDone: () => void }) {
-    const initialRole = user.roles?.[0] ?? '';
-    const initialExtras = React.useMemo(() => extrasOnly(user.permissions, rolePermissions(roles, initialRole)), [user, roles, initialRole]);
-    const [role, setRole] = React.useState(initialRole);
+    const initialRoles = React.useMemo(() => user.roles ?? [], [user]);
+    const initialExtras = React.useMemo(() => extrasOnly(user.permissions, rolePermissions(roles, initialRoles)), [user, roles, initialRoles]);
+    const [selectedRoles, setSelectedRoles] = React.useState<string[]>(initialRoles);
     const [extras, setExtras] = React.useState(initialExtras);
     const [errors, setErrors] = React.useState<Record<string, string>>({});
     const [processing, setProcessing] = React.useState(false);
 
-    const dirty = role !== initialRole || extras.length !== initialExtras.length || extras.some((p) => !initialExtras.includes(p));
+    const dirty =
+        selectedRoles.length !== initialRoles.length ||
+        selectedRoles.some((r) => !initialRoles.includes(r)) ||
+        extras.length !== initialExtras.length ||
+        extras.some((p) => !initialExtras.includes(p));
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
         setProcessing(true);
         router.patch(
             `${USERS_URL}/${user.id}/rbac`,
-            { role, permissions: extras, permissions_present: true },
+            { roles: selectedRoles, permissions: extras, permissions_present: true },
             {
                 preserveScroll: true,
                 preserveState: true,
@@ -65,7 +74,7 @@ function AccessForm({ user, roles, permissions, modules, onDone }: AccessCatalog
                 onSuccess: () => onDone(),
                 onError: (errs) => {
                     setErrors(errs);
-                    toast.error(errs.role ?? 'Could not update access.');
+                    toast.error(errs.roles ?? errs.role ?? 'Could not update access.');
                 },
             },
         );
@@ -74,7 +83,7 @@ function AccessForm({ user, roles, permissions, modules, onDone }: AccessCatalog
     return (
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5 lg:overflow-hidden lg:p-6">
-                <AccessFields roles={roles} permissions={permissions} modules={modules} role={role} onRoleChange={setRole} extras={extras} onExtrasChange={setExtras} errors={errors} layout="split" />
+                <AccessFields roles={roles} permissions={permissions} modules={modules} selectedRoles={selectedRoles} onRolesChange={setSelectedRoles} extras={extras} onExtrasChange={setExtras} errors={errors} layout="split" />
             </div>
             <DialogFooter className="items-center border-t bg-muted/30 px-5 py-3 sm:justify-between">
                 <span className="text-xs text-muted-foreground">{dirty ? 'Unsaved changes' : 'No changes yet'}</span>
@@ -82,7 +91,7 @@ function AccessForm({ user, roles, permissions, modules, onDone }: AccessCatalog
                     <Button type="button" variant="outline" onClick={onDone}>
                         Cancel
                     </Button>
-                    <Button type="submit" disabled={processing || !role || !dirty}>
+                    <Button type="submit" disabled={processing || selectedRoles.length === 0 || !dirty}>
                         {processing ? 'Saving…' : 'Save access'}
                     </Button>
                 </div>

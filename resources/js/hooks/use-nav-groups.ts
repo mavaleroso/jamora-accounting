@@ -269,9 +269,11 @@ const adminNavItems: NavItem[] = [
 export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
     const { props } = usePage<SharedData>();
     const auth = props?.auth;
-    // An Admin who is also an employee may use the employee view: the same menu an employee has.
+    // Dual-role users (e.g. Accountant + Employee) see their workspace menu by default and switch to Employee POV on demand.
+    const roles = auth?.user?.roles ?? [];
+    const onlyEmployee = roles.length > 0 && roles.every((r) => r === 'Employee');
     const viewingAsEmployee = auth?.viewMode === 'employee';
-    const isEmployee = (auth?.user?.roles?.includes('Employee') ?? false) || viewingAsEmployee;
+    const isEmployee = onlyEmployee || viewingAsEmployee;
     const can = (permission: string) => hasPermission(auth, permission);
     const canAny = (permissions: string[]) => hasAnyPermission(auth, permissions);
 

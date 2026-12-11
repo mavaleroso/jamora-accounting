@@ -10,6 +10,7 @@ use App\Models\Employee;
 use App\Models\Entity;
 use App\Models\LeaveType;
 use App\Models\Position;
+use App\Models\ShiftRoster;
 use App\Models\ShiftTemplate;
 use App\Models\User;
 use App\Services\People\BenefitReview;
@@ -172,8 +173,9 @@ class EmployeesController extends Controller
     public function update(Request $request, int $id): RedirectResponse
     {
         $employee = $this->find($request, $id);
+        $targetCompany = $request->filled('entity_id') ? $this->companyFor($request) : $employee->entity;
 
-        return app(EntityContext::class)->runAs($employee->entity, fn () => $this->updateEmployee($request, $employee));
+        return app(EntityContext::class)->runAs($targetCompany, fn () => $this->updateEmployee($request, $employee, $targetCompany));
     }
 
     public function destroy(Request $request, int $id): RedirectResponse
@@ -205,12 +207,43 @@ class EmployeesController extends Controller
             : "Employee created in {$company->name} and linked to the login of {$user?->name}.");
     }
 
-    private function updateEmployee(Request $request, Employee $employee): RedirectResponse
+    private function updateEmployee(Request $request, Employee $employee, Entity $targetCompany): RedirectResponse
     {
+        $fromEntityId = (int) $employee->entity_id;
+        $movingCompany = $fromEntityId !== (int) $targetCompany->id;
+
+        if ($movingCompany && $employee->user_id) {
+            $duplicateUser = Employee::query()
+                ->withoutGlobalScopes()
+                ->whereNull('deleted_at')
+                ->where('entity_id', $targetCompany->id)
+                ->where('user_id', $employee->user_id)
+                ->whereKeyNot($employee->id)
+                ->exists();
+
+            if ($duplicateUser) {
+                throw ValidationException::withMessages([
+                    'entity_id' => 'This employee’s login is already linked to another employee in the selected company.',
+                ]);
+            }
+        }
+
         $data = $this->validated($request, $employee);
         $account = Arr::only($data, self::ACCOUNT_FIELDS);
         $data = Arr::except($data, self::ACCOUNT_FIELDS);
         $oldAvatar = $employee->avatar;
+
+        if ($movingCompany) {
+            $data['entity_id'] = $targetCompany->id;
+
+            // Shift templates belong to a company; clear stale template if it does not belong to the new company.
+            if (! array_key_exists('default_shift_template_id', $data) && $employee->default_shift_template_id) {
+                $tplEntityId = ShiftTemplate::query()->withoutGlobalScopes()->whereKey($employee->default_shift_template_id)->value('entity_id');
+                if ($tplEntityId !== null && (int) $tplEntityId !== (int) $targetCompany->id) {
+                    $data['default_shift_template_id'] = null;
+                }
+            }
+        }
 
         if ($request->hasFile('avatar')) {
             $data['avatar'] = $request->file('avatar')->store(self::AVATAR_DIR, 'public');
@@ -219,10 +252,19 @@ class EmployeesController extends Controller
         }
 
         $oldMonthly = $employee->monthlyRate();
-        DB::transaction(function () use ($employee, $data, $account) {
+        DB::transaction(function () use ($employee, $data, $account, $movingCompany, $fromEntityId, $targetCompany) {
             // Records created before logins were required can get one here.
             $user = $employee->user_id ? null : $this->provisionLogin($account, $data);
             $employee->update($user ? [...$data, 'user_id' => $user->id] : $data);
+
+            if ($movingCompany) {
+                $this->syncMovedEmployeeAccess($employee, $fromEntityId, (int) $targetCompany->id);
+                ShiftRoster::query()
+                    ->withoutEntityScope()
+                    ->where('employee_id', $employee->id)
+                    ->whereDate('roster_date', '>=', today()->toDateString())
+                    ->update(['entity_id' => $targetCompany->id]);
+            }
         });
 
         // Benefit shares stay fixed; a pay change only flags the ones worked out from salary for review.
@@ -234,9 +276,45 @@ class EmployeesController extends Controller
             Storage::disk('public')->delete($oldAvatar);
         }
 
+        $baseMessage = $movingCompany
+            ? "Employee moved to {$targetCompany->name} and updated successfully."
+            : 'Employee updated successfully.';
+
         return redirect()->back()->with('status', $toReview > 0
             ? "Employee updated. Salary changed: {$toReview} benefit ".str('share')->plural($toReview).' based on salary need review in Benefits Administration.'
-            : 'Employee updated successfully.');
+            : $baseMessage);
+    }
+
+    /**
+     * Grant the moved employee's login access to the new company, and remove the old branch when the login only held
+     * it for this employee record.
+     */
+    private function syncMovedEmployeeAccess(Employee $employee, int $fromEntityId, int $toEntityId): void
+    {
+        $user = $employee->user;
+        if (! $user) {
+            return;
+        }
+
+        $onlyEmployee = $user->getRoleNames()->all() === [RoleEnum::Employee->value];
+        $otherRecordThere = Employee::query()
+            ->withoutGlobalScopes()
+            ->whereNull('deleted_at')
+            ->where('user_id', $user->id)
+            ->where('entity_id', $fromEntityId)
+            ->whereKeyNot($employee->id)
+            ->exists();
+
+        if ($onlyEmployee && ! $otherRecordThere) {
+            $user->entities()->detach($fromEntityId);
+        }
+
+        if (! $user->entities()->where('entities.id', $toEntityId)->exists()) {
+            $hasDefault = $user->entities()->wherePivot('is_default', true)->exists();
+            $user->entities()->attach($toEntityId, ['is_default' => ! $hasDefault]);
+        } elseif (! $user->entities()->wherePivot('is_default', true)->exists()) {
+            $user->entities()->updateExistingPivot($toEntityId, ['is_default' => true]);
+        }
     }
 
     /**

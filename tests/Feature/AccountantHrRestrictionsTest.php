@@ -209,7 +209,13 @@ test('accountant cannot add time records or approve timesheets, but can view tea
 
     expect($dtr->fresh()->status)->toBe(DtrEntry::STATUS_OPEN);
 
-    // Own self-service clock-in still works (and cannot punch on behalf of another employee).
+    // Accountant-only cannot punch; assigning the Employee role alongside Accountant enables self-service clock-in for self only.
+    ($this->as)($this->accountant)->post('/employee-management/attendance/punch', [
+        'employee_id' => $this->staffEmployee->id,
+        'punch_type' => 'check_in',
+    ])->assertForbidden();
+
+    $this->accountant->assignRole(RoleEnum::Employee->value);
     ($this->as)($this->accountant)->post('/employee-management/attendance/punch', [
         'employee_id' => $this->staffEmployee->id,
         'punch_type' => 'check_in',
@@ -271,6 +277,10 @@ test('accountant cannot write, edit, share, or delete performance reviews, but c
         'shared_at' => now(),
     ]);
 
+    // Accountant-only has no Employee POV; with Employee role assigned alongside Accountant, they can read and acknowledge their own shared review.
+    ($this->as)($this->accountant)->get('/employee-management/performance')->assertForbidden();
+
+    $this->accountant->assignRole(RoleEnum::Employee->value);
     ($this->as)($this->accountant)->get('/employee-management/performance')->assertOk()
         ->assertInertia(fn (Assert $page) => $page->where('canManage', false)->has('evaluations', 1));
     ($this->as)($this->accountant)->post("/employee-management/performance/{$ownReview->id}/acknowledge", [

@@ -112,7 +112,7 @@ class UsersController extends Controller
     public function update(UserUpdateRequest $request, User $user): RedirectResponse
     {
         $data = collect($request->validated())->except('avatar')->all();
-        $this->guardSelfLockout($request, $user, (string) $data['role'], $data['permissions'] ?? []);
+        $this->guardSelfLockout($request, $user, $data['roles'], $data['permissions'] ?? []);
 
         if ($request->hasFile('avatar')) {
             if ($user->avatar) {
@@ -130,11 +130,11 @@ class UsersController extends Controller
     public function updateRbac(UserRbacUpdateRequest $request, User $user): RedirectResponse
     {
         $validated = $request->validated();
-        $this->guardSelfLockout($request, $user, (string) $validated['role'], $validated['permissions'] ?? []);
+        $this->guardSelfLockout($request, $user, $validated['roles'], $validated['permissions'] ?? []);
 
         $this->userService->updateRbac(
             $user,
-            (string) $validated['role'],
+            $validated['roles'],
             $validated['permissions'] ?? null,
             (bool) ($validated['permissions_present'] ?? false)
         );
@@ -194,20 +194,30 @@ class UsersController extends Controller
     /**
      * Admins editing themselves must keep the access needed to manage users and roles.
      *
+     * @param  array<int, string>  $roles
      * @param  array<int, string>  $direct
      */
-    private function guardSelfLockout(Request $request, User $user, string $role, array $direct): void
+    private function guardSelfLockout(Request $request, User $user, array $roles, array $direct): void
     {
         if (! $request->user()?->is($user) || ! $user->can('admin.users.manage')) {
             return;
         }
 
-        $rolePermissions = Role::findByName($role, 'web')->permissions->pluck('name')->all();
+        $rolePermissions = Role::query()
+            ->where('guard_name', 'web')
+            ->whereIn('name', $roles)
+            ->with('permissions:id,name')
+            ->get()
+            ->flatMap(fn (Role $r) => $r->permissions->pluck('name'))
+            ->unique()
+            ->all();
         $missing = array_diff(PermissionCatalog::ADMIN_LOCKED, [...$rolePermissions, ...$direct]);
 
         if ($missing !== []) {
+            $message = 'You cannot remove your own access to manage users and roles. Ask another administrator to change your access.';
             throw ValidationException::withMessages([
-                'role' => 'You cannot remove your own access to manage users and roles. Ask another administrator to change your access.',
+                'role' => $message,
+                'roles' => $message,
             ]);
         }
     }

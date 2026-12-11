@@ -29,7 +29,10 @@ class ViewModeController extends Controller
 
         // The employee view opens in their own company, where their employee record is.
         if (! $employees->forUser($user, $entityContext->id())) {
-            $entityContext->set(Entity::query()->find($viewMode->employeeCompanyId($user)));
+            $employeeCompanyId = $viewMode->employeeCompanyId($user);
+            if ($employeeCompanyId !== null) {
+                $entityContext->set(Entity::query()->find($employeeCompanyId));
+            }
         }
 
         return redirect()->route('employee-management.portal.index');

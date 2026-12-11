@@ -381,6 +381,15 @@ function EmployeeForm({
                 confirmLabel: 'Add employee',
             });
             if (!ok) return;
+        } else if (String(employee.entity_id) !== data.entity_id) {
+            const name = [data.firstname, data.lastname].filter(Boolean).join(' ') || employee.name || 'this employee';
+            const fromCompany = companies.find((c) => c.id === employee.entity_id)?.name ?? employee.entity?.name ?? 'their current company';
+            const ok = await confirm({
+                title: `Move ${name} to ${company?.name ?? 'the selected company'}?`,
+                description: `Changes this employee’s company from ${fromCompany} to ${company?.name ?? 'the selected company'}. Upcoming roster shifts and portal access will move to the new company; past attendance and payroll records remain in ${fromCompany}.`,
+                confirmLabel: 'Move employee',
+            });
+            if (!ok) return;
         }
         // All selected is saved as "all" so leave types added later are enabled automatically.
         const allLeave = leaveTypes.every((t) => data.leave_type_ids.includes(t.id));
@@ -588,18 +597,25 @@ function EmployeeForm({
                                     label="Company"
                                     required
                                     error={err.entity_id}
-                                    hint={isEdit ? 'Can’t be changed once the employee is created.' : undefined}
+                                    hint={
+                                        isEdit && String(employee.entity_id) !== data.entity_id
+                                            ? 'Upcoming roster shifts and portal access will move to the new company.'
+                                            : undefined
+                                    }
                                     className="sm:w-80"
                                 >
                                     <Select
                                         value={data.entity_id}
-                                        disabled={isEdit}
                                         onValueChange={(v) =>
                                             setData((d) => ({
                                                 ...d,
                                                 entity_id: v,
                                                 link_user_id: '',
-                                                charge_bank_account_id: '',
+                                                charge_bank_account_id: bankAccounts.some(
+                                                    (b) => String(b.entity_id) === v && String(b.id) === d.charge_bank_account_id,
+                                                )
+                                                    ? d.charge_bank_account_id
+                                                    : '',
                                             }))
                                         }
                                     >

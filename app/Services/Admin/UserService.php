@@ -84,16 +84,16 @@ class UserService
      */
     public function create(array $data): User
     {
-        $role = $data['role'] ?? null;
+        $roles = $this->normalizeRoles($data['roles'] ?? ($data['role'] ?? null));
         $permissions = $data['permissions'] ?? null;
         $permissionsPresent = (bool) ($data['permissions_present'] ?? false);
-        unset($data['role']);
+        unset($data['role'], $data['roles']);
         unset($data['permissions'], $data['permissions_present']);
         $data['password'] = Hash::make($data['password']);
 
         $user = User::query()->create($data);
-        if ($role) {
-            $user->syncRoles([$role]);
+        if ($roles !== []) {
+            $user->syncRoles($roles);
         }
         if ($permissionsPresent || is_array($permissions)) {
             $user->syncPermissions($permissions ?? []);
@@ -109,10 +109,10 @@ class UserService
      */
     public function update(User $user, array $data): User
     {
-        $role = $data['role'] ?? null;
+        $roles = $this->normalizeRoles($data['roles'] ?? ($data['role'] ?? null));
         $permissions = $data['permissions'] ?? null;
         $permissionsPresent = (bool) ($data['permissions_present'] ?? false);
-        unset($data['role']);
+        unset($data['role'], $data['roles']);
         unset($data['permissions'], $data['permissions_present']);
         if (! empty($data['password'])) {
             $data['password'] = Hash::make($data['password']);
@@ -121,8 +121,8 @@ class UserService
         }
 
         $user->update($data);
-        if ($role) {
-            $user->syncRoles([$role]);
+        if ($roles !== []) {
+            $user->syncRoles($roles);
         }
         if ($permissionsPresent || is_array($permissions)) {
             $user->syncPermissions($permissions ?? []);
@@ -132,18 +132,36 @@ class UserService
     }
 
     /**
-     * Update only role and permissions for a user.
+     * Update only roles and permissions for a user.
      *
+     * @param  array<int, string>|string  $roles
      * @param  array<int, string>|null  $permissions
      */
-    public function updateRbac(User $user, string $role, ?array $permissions, bool $permissionsPresent): User
+    public function updateRbac(User $user, array|string $roles, ?array $permissions, bool $permissionsPresent): User
     {
-        $user->syncRoles([$role]);
+        $user->syncRoles($this->normalizeRoles($roles));
         if ($permissionsPresent || is_array($permissions)) {
             $user->syncPermissions($permissions ?? []);
         }
 
         return $user->fresh();
+    }
+
+    /**
+     * @param  array<int, string>|string|null  $roles
+     * @return list<string>
+     */
+    private function normalizeRoles(array|string|null $roles): array
+    {
+        if (is_string($roles)) {
+            return $roles !== '' ? [$roles] : [];
+        }
+
+        if (! is_array($roles)) {
+            return [];
+        }
+
+        return array_values(array_unique(array_filter(array_map('strval', $roles))));
     }
 
     /**

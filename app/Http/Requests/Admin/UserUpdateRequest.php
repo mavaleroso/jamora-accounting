@@ -14,6 +14,13 @@ class UserUpdateRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if (! $this->has('roles') && $this->filled('role')) {
+            $this->merge(['roles' => [(string) $this->input('role')]]);
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -22,7 +29,8 @@ class UserUpdateRequest extends FormRequest
         $user = $this->route('user');
 
         return [
-            'role' => ['required', 'string', 'exists:roles,name'],
+            'roles' => ['required', 'array', 'min:1'],
+            'roles.*' => ['string', 'exists:roles,name'],
             'permissions_present' => ['nullable', 'boolean'],
             'permissions' => ['nullable', 'array'],
             'permissions.*' => ['string', 'exists:permissions,name'],

@@ -31,8 +31,6 @@ enum RoleEnum: string
         'journals.void',
         'periods.close',
         'periods.reopen',
-        'payroll.run',
-        'compliance.verify',
         'requests.approve',
         'requests.manage',
         'libraries.employees.manage',
@@ -42,7 +40,7 @@ enum RoleEnum: string
         'evaluations.manage',
     ];
 
-    /** Self-service keys a reviewer outside the company has no use for. */
+    /** Self-service keys granted via the Employee role (not baked into Reviewer or Accountant roles). */
     private const SELF_SERVICE = ['portal.view', 'attendance.punch', 'leave.file'];
 
     /**
@@ -56,9 +54,8 @@ enum RoleEnum: string
 
         return array_values(match ($this) {
             self::Admin => $all,
-            // Everything day to day, including filing own leave and clocking in. Employees' requests, own
-            // included, are decided by the owner.
-            self::Accountant => array_diff($all, self::OWNER_ONLY),
+            // Runs finance, full payroll, and compliance day to day. Personal self-service comes from the Employee role.
+            self::Accountant => array_diff($all, [...self::OWNER_ONLY, ...self::SELF_SERVICE]),
             // Sees everything and signs off filings as the second person. Its only change to the books
             // is drafting adjusting entries, which reach the ledger when the owner approves them.
             self::AccountingRetainer => array_unique([

@@ -39,6 +39,7 @@ const FIELD_LABELS: Record<string, string> = {
     address: 'Address',
     date_started: 'Date started',
     role: 'Role',
+    roles: 'Roles',
     permissions: 'Permissions',
     avatar: 'Photo',
 };
@@ -61,12 +62,12 @@ export function UserFormDialog({ open, onOpenChange, user, errors = {}, roles, p
 
 function UserForm({ user, errors, roles, permissions, modules, onDone, onCancel }: AccessCatalog & { user: UserRow | null; errors: Record<string, string>; onDone: () => void; onCancel: () => void }) {
     const mode = user ? 'edit' : 'create';
-    const initialRole = user?.roles?.[0] ?? '';
+    const initialRoles = user?.roles ?? [];
     const [processing, setProcessing] = React.useState(false);
     const confirm = useConfirm();
     const [submitted, setSubmitted] = React.useState(false);
-    const [role, setRole] = React.useState(initialRole);
-    const [extras, setExtras] = React.useState(() => extrasOnly(user?.permissions, rolePermissions(roles, initialRole)));
+    const [selectedRoles, setSelectedRoles] = React.useState<string[]>(initialRoles);
+    const [extras, setExtras] = React.useState(() => extrasOnly(user?.permissions, rolePermissions(roles, initialRoles)));
     const [birthdate, setBirthdate] = React.useState(user?.birthdate?.toString().slice(0, 10) ?? '');
     const [dateStarted, setDateStarted] = React.useState(user?.date_started?.toString().slice(0, 10) ?? '');
     const [sex, setSex] = React.useState(user?.sex ?? '');
@@ -97,7 +98,7 @@ function UserForm({ user, errors, roles, permissions, modules, onDone, onCancel 
             const name = [data.get('firstname'), data.get('lastname')].filter(Boolean).join(' ') || 'this user';
             const ok = await confirm({
                 title: `Create an account for ${name}?`,
-                description: `They can sign in as ${data.get('username') || 'the new username'}${role ? ` with the ${role} role` : ''}.`,
+                description: `They can sign in as ${data.get('username') || 'the new username'}${selectedRoles.length > 0 ? ` with the ${selectedRoles.join(' + ')} role${selectedRoles.length > 1 ? 's' : ''}` : ''}.`,
                 confirmLabel: 'Create user',
             });
             if (!ok) return;
@@ -263,7 +264,7 @@ function UserForm({ user, errors, roles, permissions, modules, onDone, onCancel 
 
                 {/* Access */}
                 <div className="flex min-h-[28rem] flex-col border-t bg-muted/20 p-5 lg:min-h-0 lg:border-t-0 lg:p-6">
-                    <AccessFields roles={roles} permissions={permissions} modules={modules} role={role} onRoleChange={setRole} extras={extras} onExtrasChange={setExtras} errors={errs} asFormFields />
+                    <AccessFields roles={roles} permissions={permissions} modules={modules} selectedRoles={selectedRoles} onRolesChange={setSelectedRoles} extras={extras} onExtrasChange={setExtras} errors={errs} asFormFields />
                 </div>
             </div>
 
@@ -275,7 +276,7 @@ function UserForm({ user, errors, roles, permissions, modules, onDone, onCancel 
                     <Button type="button" variant="outline" onClick={onCancel}>
                         Cancel
                     </Button>
-                    <Button type="submit" disabled={processing || !role}>
+                    <Button type="submit" disabled={processing || selectedRoles.length === 0}>
                         {processing ? (mode === 'create' ? 'Creating…' : 'Saving…') : mode === 'create' ? 'Create user' : 'Save changes'}
                     </Button>
                 </div>

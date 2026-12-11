@@ -80,3 +80,39 @@ test('only an admin with an employee record can switch', function () {
 
     ($this->as)($this->owner)->post('/view-mode', ['mode' => 'auditor'])->assertSessionHasErrors('mode');
 });
+
+test('a user with both Accountant and Employee roles can switch to Employee POV and back', function () {
+    $this->accountant->assignRole(RoleEnum::Employee->value);
+
+    // Defaults to workspace view, with switcher available.
+    ($this->as)($this->accountant)->get('/employee-management/requests')->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->where('auth.viewMode', 'admin')->where('perspective.canViewTeam', true));
+
+    // Switch to Employee POV.
+    ($this->as)($this->accountant)->post('/view-mode', ['mode' => 'employee'])
+        ->assertRedirect(route('employee-management.portal.index'))
+        ->assertSessionHas(ViewMode::SESSION_KEY, 'employee');
+
+    $employeeView = fn () => $this->actingAs($this->accountant)->withSession(['current_entity_id' => $this->jam->id, ViewMode::SESSION_KEY => 'employee']);
+    $employeeView()->get('/employee-management/roster')->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('employee-management/roster/my-schedule'));
+    $employeeView()->get('/employee-management/requests')->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->where('auth.viewMode', 'employee')->where('perspective.canViewTeam', false));
+
+    // Switch back to workspace view.
+    $employeeView()->post('/view-mode', ['mode' => 'admin'])
+        ->assertRedirect(route('overview'))
+        ->assertSessionHas(ViewMode::SESSION_KEY, 'admin');
+});
+
+test('multiple roles can be assigned to a user via RBAC update and grant combined permissions', function () {
+    ($this->as)($this->owner)->patch("/admin/users/{$this->accountant->id}/rbac", [
+        'roles' => [RoleEnum::Accountant->value, RoleEnum::Employee->value],
+        'permissions' => [],
+        'permissions_present' => true,
+    ])->assertSessionHasNoErrors();
+
+    $roles = $this->accountant->fresh()->getRoleNames()->sort()->values()->all();
+    expect($roles)->toBe([RoleEnum::Accountant->value, RoleEnum::Employee->value])
+        ->and(app(ViewMode::class)->canSwitch($this->accountant->fresh()))->toBeTrue();
+});

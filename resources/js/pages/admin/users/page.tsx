@@ -199,11 +199,17 @@ export default function Users({ users, totalUsers, pageSize, currentPage, search
                             },
                             {
                                 id: 'role',
-                                header: 'Role',
-                                className: 'max-w-44',
+                                header: 'Roles',
+                                className: 'max-w-52',
                                 cell: (user) => (
                                     <>
-                                        <RoleBadge role={user.roles?.[0]} />
+                                        <div className="flex flex-wrap gap-1">
+                                            {user.roles && user.roles.length > 0 ? (
+                                                user.roles.map((r) => <RoleBadge key={r} role={r} />)
+                                            ) : (
+                                                <RoleBadge role={null} />
+                                            )}
+                                        </div>
                                         {extraCount(user, roles) > 0 && <span className="mt-1 block text-[11px] text-amber-700 dark:text-amber-400">+{extraCount(user, roles)} extra</span>}
                                     </>
                                 ),
@@ -265,7 +271,11 @@ export default function Users({ users, totalUsers, pageSize, currentPage, search
                                         @{user.username}
                                     </span>
                                     <span className="flex flex-wrap items-center gap-1.5">
-                                        <RoleBadge role={user.roles?.[0]} />
+                                        {user.roles && user.roles.length > 0 ? (
+                                            user.roles.map((r) => <RoleBadge key={r} role={r} />)
+                                        ) : (
+                                            <RoleBadge role={null} />
+                                        )}
                                         <StatusBadge active={user.status !== false} />
                                     </span>
                                 </div>
@@ -344,7 +354,8 @@ function YouTag() {
 }
 
 function extraCount(user: UserRow, roles: RoleOption[]): number {
-    const fromRole = new Set(roles.find((r) => r.name === user.roles?.[0])?.permissions ?? []);
+    const names = new Set(user.roles ?? []);
+    const fromRole = new Set(roles.filter((r) => names.has(r.name)).flatMap((r) => r.permissions));
     return (user.permissions ?? []).filter((p) => !fromRole.has(p)).length;
 }
 

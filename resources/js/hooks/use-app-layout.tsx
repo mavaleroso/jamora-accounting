@@ -78,11 +78,14 @@ export function initializeAppLayout() {
     widthStore.initialize();
 }
 
-/** Sidebar vs top-navbar shell. Employees default to the top navbar until they pick a layout themselves. */
+/** Sidebar vs top-navbar shell. Employee POV and Accounting roles default to the top navbar until the user picks a layout themselves. */
 export function useAppLayout() {
     const { auth } = usePage<SharedData>().props;
-    const isEmployee = (auth?.user?.roles?.includes('Employee') ?? false) || auth?.viewMode === 'employee';
-    const fallback: AppLayoutMode = isEmployee ? 'navbar' : layoutStore.fallback;
+    const roles = auth?.user?.roles ?? [];
+    const onlyEmployee = roles.length > 0 && roles.every((r) => r === 'Employee');
+    const isAccountingRole = !roles.includes('Admin') && roles.some((r) => r === 'Accountant' || r === 'Accounting Retainer');
+    const defaultTopNavbar = onlyEmployee || isAccountingRole || auth?.viewMode === 'employee';
+    const fallback: AppLayoutMode = defaultTopNavbar ? 'navbar' : layoutStore.fallback;
     const layout = useSyncExternalStore(
         layoutStore.subscribe,
         () => layoutStore.readSaved() ?? fallback,

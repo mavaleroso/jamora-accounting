@@ -177,7 +177,7 @@ class PermissionCatalog
     {
         return match (RoleEnum::tryFrom($role)) {
             RoleEnum::Admin => 'Executive / owner: full access. Approves and releases payroll, verifies filings, closes periods and manages users.',
-            RoleEnum::Accountant => 'Runs finance day to day: books, billing, payables, banks, payroll prep and filings. Sign-offs and HR management go to the owner.',
+            RoleEnum::Accountant => 'Runs finance, payroll, and compliance day to day: books, billing, payables, banks, payroll runs, and statutory filings. Assign Employee role alongside for self-service.',
             RoleEnum::AccountingRetainer => 'Outsourced reviewer: sees the books, reports, payroll and audit trail; drafts adjusting entries for the owner to approve and verifies filings.',
             RoleEnum::Employee => 'Self-service: own attendance, leave filings and payslips.',
             null => null,
