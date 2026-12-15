@@ -64,19 +64,24 @@
             width: 100%;
             border-collapse: collapse;
             table-layout: fixed;
+            border: 1.5px solid #000;
         }
         th, td {
-            border: 1px solid #444;
+            border: 1px solid #000;
             padding: 2.5px 3px;
             vertical-align: middle;
             word-wrap: break-word;
+            background: #fff;
         }
         th {
-            background: #e5e7eb;
+            background: #fff;
             font-weight: 700;
             text-align: center;
-            font-size: 7.5px;
+            font-size: 7px;
             line-height: 1.15;
+        }
+        thead tr:last-child th {
+            border-bottom: 1.5px solid #000;
         }
         td.num {
             text-align: right;
@@ -88,30 +93,27 @@
             font-weight: 700;
         }
         tr.dept-header td {
-            background: #f3f4f6;
+            background: #fff;
             font-weight: 700;
             text-align: left;
             padding: 4px 5px;
             font-size: 8.5px;
         }
         tr.subtotal td {
-            background: #fafafa;
+            background: #fff;
+            border-top: 1.5px solid #000;
+            border-bottom: 1.5px solid #000;
         }
         tr.grand-total td {
-            background: #e5e7eb;
-            border-top: 2px solid #111;
-        }
-        .sig-col {
-            width: 44px;
-            border: none !important;
-            background: transparent !important;
+            background: #fff;
+            border-top: 1.5px solid #000;
+            border-bottom: 1.5px solid #000;
         }
         .emp-row { height: 24px; }
-        .footer {
+        .signatory-wrap {
             display: flex;
-            justify-content: space-between;
-            align-items: flex-end;
-            margin-top: 26px;
+            justify-content: flex-end;
+            margin-top: 32px;
             font-size: 9.5px;
         }
         .signatory {
@@ -119,11 +121,18 @@
             min-width: 190px;
         }
         .signatory .line {
-            border-bottom: 1px solid #111;
+            border-bottom: 1px solid #000;
             padding-bottom: 2px;
             margin-bottom: 3px;
             font-weight: 600;
             min-height: 22px;
+        }
+        .footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 36px;
+            font-size: 9px;
         }
     </style>
 </head>
@@ -146,23 +155,22 @@
     <table>
         <thead>
             <tr>
-                <th class="sig-col" rowspan="3"></th>
-                <th colspan="28" style="font-size: 9px; padding: 4px;">PAYROLL SHEET</th>
+                <th colspan="29" style="font-size: 9px; padding: 4px;">PAYROLL SHEET</th>
             </tr>
             <tr>
                 <th colspan="2">EMPLOYEES</th>
                 <th rowspan="2">BASIC SALARY</th>
-                <th rowspan="2">MONTHLY DE MINIMIS</th>
-                <th rowspan="2">TOTAL MONTHLY</th>
+                <th rowspan="2">MONTHLY DE MINIMIS BENEFITS</th>
+                <th rowspan="2">TOTAL MONTHLY SALARY</th>
                 <th>BASIC SALARY</th>
                 <th rowspan="2">BASIC/ DAY</th>
                 <th>BASIC/ HR</th>
-                <th>DE MINIMIS</th>
-                <th rowspan="2">ALLOW / BONUS / COMM</th>
-                <th rowspan="2">DAILY ALLOW</th>
+                <th>DE MINIMIS BENEFITS</th>
+                <th rowspan="2">ALLOWANCE BONUS COMMISSION REIMBURSABLE</th>
+                <th rowspan="2">Daily Allowance</th>
                 <th rowspan="2">OT AMOUNT</th>
                 <th rowspan="2">TOTAL SALARY</th>
-                <th colspan="12">SALARY DEDUCTIONS</th>
+                <th colspan="13">SALARY DEDUCTIONS</th>
                 <th colspan="2">ADJUSTMENTS</th>
                 <th rowspan="2">NET PAY</th>
             </tr>
@@ -174,6 +182,7 @@
                 <th>{{ $periodsPerMonth }}</th>
                 <th>ABSENT</th>
                 <th>LATE</th>
+                <th>Absent late Deduction</th>
                 <th>TAX</th>
                 <th>SSS</th>
                 <th>MPF</th>
@@ -191,12 +200,10 @@
         <tbody>
             @foreach ($groups as $group)
                 <tr class="dept-header">
-                    <td class="sig-col"></td>
-                    <td colspan="28">Department: {{ $group['department'] }}</td>
+                    <td colspan="29">Department: {{ $group['department'] }}</td>
                 </tr>
                 @foreach ($group['rows'] as $row)
                     <tr class="emp-row">
-                        <td class="sig-col"></td>
                         <td class="center">{{ $row['employee_code'] }}</td>
                         <td>{{ $row['full_name'] }}</td>
                         <td class="num">{{ number_format($row['monthly_basic'], 2) }}</td>
@@ -207,12 +214,13 @@
                         <td class="num">{{ number_format($row['hourly_rate'], 2) }}</td>
                         <td class="num">{{ number_format($row['period_de_minimis'], 2) }}</td>
                         <td class="num">{{ number_format($row['allow_bonus'], 2) }}</td>
-                        <td class="num">{{ number_format($row['daily_allowance'], 2) }}</td>
+                        <td class="num bold">{{ number_format($row['daily_allowance'], 2) }}</td>
                         <td class="num">{{ number_format($row['ot_amount'], 2) }}</td>
                         <td class="num bold">{{ number_format($row['total_salary'], 2) }}</td>
                         <td class="num">{{ number_format($row['absent'], 2) }}</td>
                         <td class="num">{{ number_format($row['late'], 2) }}</td>
-                        <td class="num">{{ number_format($row['tax'], 2) }}</td>
+                        <td class="num">{{ number_format($row['absent_late_deduction'], 2) }}</td>
+                        <td class="num bold">{{ number_format($row['tax'], 2) }}</td>
                         <td class="num">{{ number_format($row['sss'], 2) }}</td>
                         <td class="num">{{ number_format($row['mpf'], 2) }}</td>
                         <td class="num">{{ number_format($row['phee'], 2) }}</td>
@@ -223,12 +231,11 @@
                         <td class="num">{{ number_format($row['ext_loan'], 2) }}</td>
                         <td class="num bold">{{ number_format($row['total_deductions'], 2) }}</td>
                         <td class="num">{{ number_format($row['adj_add'], 2) }}</td>
-                        <td class="num">{{ number_format($row['adj_less'], 2) }}</td>
+                        <td class="num">{{ $row['adj_less'] > 0 ? '-'.number_format($row['adj_less'], 2) : '0.00' }}</td>
                         <td class="num bold">{{ number_format($row['net_pay'], 2) }}</td>
                     </tr>
                 @endforeach
                 <tr class="subtotal">
-                    <td class="sig-col"></td>
                     <td colspan="2">Sub Total</td>
                     <td class="num">{{ number_format($group['subtotal']['monthly_basic'], 2) }}</td>
                     <td class="num">{{ number_format($group['subtotal']['monthly_de_minimis'], 2) }}</td>
@@ -243,6 +250,7 @@
                     <td class="num">{{ number_format($group['subtotal']['total_salary'], 2) }}</td>
                     <td class="num">{{ number_format($group['subtotal']['absent'], 2) }}</td>
                     <td class="num">{{ number_format($group['subtotal']['late'], 2) }}</td>
+                    <td class="num">{{ number_format($group['subtotal']['absent_late_deduction'], 2) }}</td>
                     <td class="num">{{ number_format($group['subtotal']['tax'], 2) }}</td>
                     <td class="num">{{ number_format($group['subtotal']['sss'], 2) }}</td>
                     <td class="num">{{ number_format($group['subtotal']['mpf'], 2) }}</td>
@@ -254,13 +262,12 @@
                     <td class="num">{{ number_format($group['subtotal']['ext_loan'], 2) }}</td>
                     <td class="num">{{ number_format($group['subtotal']['total_deductions'], 2) }}</td>
                     <td class="num">{{ number_format($group['subtotal']['adj_add'], 2) }}</td>
-                    <td class="num">{{ number_format($group['subtotal']['adj_less'], 2) }}</td>
+                    <td class="num">{{ $group['subtotal']['adj_less'] > 0 ? '-'.number_format($group['subtotal']['adj_less'], 2) : '0.00' }}</td>
                     <td class="num">{{ number_format($group['subtotal']['net_pay'], 2) }}</td>
                 </tr>
             @endforeach
 
             <tr class="grand-total">
-                <td class="sig-col"></td>
                 <td colspan="2">Total</td>
                 <td class="num">{{ number_format($grandTotal['monthly_basic'], 2) }}</td>
                 <td class="num">{{ number_format($grandTotal['monthly_de_minimis'], 2) }}</td>
@@ -275,6 +282,7 @@
                 <td class="num">{{ number_format($grandTotal['total_salary'], 2) }}</td>
                 <td class="num">{{ number_format($grandTotal['absent'], 2) }}</td>
                 <td class="num">{{ number_format($grandTotal['late'], 2) }}</td>
+                <td class="num">{{ number_format($grandTotal['absent_late_deduction'], 2) }}</td>
                 <td class="num">{{ number_format($grandTotal['tax'], 2) }}</td>
                 <td class="num">{{ number_format($grandTotal['sss'], 2) }}</td>
                 <td class="num">{{ number_format($grandTotal['mpf'], 2) }}</td>
@@ -286,18 +294,22 @@
                 <td class="num">{{ number_format($grandTotal['ext_loan'], 2) }}</td>
                 <td class="num">{{ number_format($grandTotal['total_deductions'], 2) }}</td>
                 <td class="num">{{ number_format($grandTotal['adj_add'], 2) }}</td>
-                <td class="num">{{ number_format($grandTotal['adj_less'], 2) }}</td>
+                <td class="num">{{ $grandTotal['adj_less'] > 0 ? '-'.number_format($grandTotal['adj_less'], 2) : '0.00' }}</td>
                 <td class="num">{{ number_format($grandTotal['net_pay'], 2) }}</td>
             </tr>
         </tbody>
     </table>
 
-    <div class="footer">
-        <div>{{ $printedAt }}</div>
+    <div class="signatory-wrap">
         <div class="signatory">
             <div class="line">{{ $approverName }}</div>
             <div>Approved/Reviewed by:</div>
         </div>
+    </div>
+
+    <div class="footer">
+        <div>{{ $printedAt }}</div>
+        <div>1</div>
     </div>
 </body>
 </html>

@@ -309,7 +309,7 @@ class PayrollRunsController extends Controller
         $numericKeys = [
             'monthly_basic', 'monthly_de_minimis', 'total_monthly', 'period_basic', 'daily_rate', 'hourly_rate',
             'period_de_minimis', 'allow_bonus', 'daily_allowance', 'ot_amount', 'total_salary',
-            'absent', 'late', 'tax', 'sss', 'mpf', 'phee', 'hdmf', 'loans', 'sss_loan', 'hdmf_loan', 'ext_loan',
+            'absent', 'late', 'absent_late_deduction', 'tax', 'sss', 'mpf', 'phee', 'hdmf', 'loans', 'sss_loan', 'hdmf_loan', 'ext_loan',
             'total_deductions', 'adj_add', 'adj_less', 'net_pay',
         ];
         $sumRows = function (Collection $rows) use ($numericKeys): array {
@@ -374,13 +374,14 @@ class PayrollRunsController extends Controller
 
             $absent = round((float) $p->absences + (float) $p->unpaid_leave, 2);
             $late = round((float) $p->tardiness, 2);
+            $absentLateDeduction = 0.00;
             $tax = round((float) $p->withholding_tax, 2);
             $sss = round((float) $p->sss, 2);
             $mpf = round((float) $p->sss_mpf, 2);
             $phee = round((float) $p->philhealth, 2);
             $hdmf = round((float) $p->pagibig, 2);
 
-            $totalDeductions = round($absent + $late + $tax + $sss + $mpf + $phee + $hdmf + $loans + $sssLoan + $hdmfLoan + $extLoan, 2);
+            $totalDeductions = round($absent + $late + $absentLateDeduction + $tax + $sss + $mpf + $phee + $hdmf + $loans + $sssLoan + $hdmfLoan + $extLoan, 2);
 
             return [
                 'department' => $e?->department ?: 'UNASSIGNED',
@@ -399,6 +400,7 @@ class PayrollRunsController extends Controller
                 'total_salary' => $totalSalary,
                 'absent' => $absent,
                 'late' => $late,
+                'absent_late_deduction' => $absentLateDeduction,
                 'tax' => $tax,
                 'sss' => $sss,
                 'mpf' => $mpf,

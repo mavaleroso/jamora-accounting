@@ -231,7 +231,7 @@ class AttendanceCalculator
         }
 
         if ($hasIn && ! $hasOut) {
-            if ($isWorkingDay && $schedIn) {
+            if (! $schedule->isRestDay && $schedIn) {
                 $in = Carbon::parse($dateStr.' '.$this->normalizeTime($dtr->time_in));
                 $tardiness = $this->lateMinutes($in, $schedIn, $schedule->graceMinutes);
             }
@@ -269,11 +269,12 @@ class AttendanceCalculator
         // When regular hours end, so overtime can follow; null when the day has none to follow.
         $regularEnd = null;
 
-        if ($isWorkingDay && $schedIn && $schedOut) {
+        if (! $schedule->isRestDay && $schedIn && $schedOut) {
             $tardiness = $this->lateMinutes($in, $schedIn, $schedule->graceMinutes);
             $undertime = $out->lt($schedOut) ? (int) $out->diffInMinutes($schedOut) : 0;
             $scheduledNet = max(0, $schedIn->diffInMinutes($schedOut) - $scheduledBreak);
-            $regularMinutes = min($workedMinutes, $scheduledNet ?: $regularCap, $regularCap);
+            $netFromSchedule = $scheduledNet > 0 ? max(0, $scheduledNet - $tardiness - $undertime) : $regularCap;
+            $regularMinutes = min($workedMinutes, $netFromSchedule, $regularCap);
             $regularEnd = $schedOut;
         } else {
             // Rest day / holiday work: first 8 hours at day premium, excess is OT.
@@ -589,8 +590,8 @@ class AttendanceCalculator
 
     protected function applyOtPolicy(int $otMinutes): int
     {
-        $minimum = (int) config('people.timekeeping.ot_minimum_minutes', 30);
-        $block = max(1, (int) config('people.timekeeping.ot_block_minutes', 15));
+        $minimum = (int) config('people.timekeeping.ot_minimum_minutes', 0);
+        $block = max(1, (int) config('people.timekeeping.ot_block_minutes', 1));
 
         if ($otMinutes < $minimum) {
             return 0;

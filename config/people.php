@@ -43,10 +43,10 @@ return [
         'regular_hours_per_day' => 8,
         // Company policy: after midnight, punches go to yesterday's open shift if it began within this many hours.
         'max_shift_hours' => 18,
-        // Company policy: OT below this threshold is not counted.
-        'ot_minimum_minutes' => 30,
-        // Company policy: rendered OT is floored to blocks of N minutes.
-        'ot_block_minutes' => 15,
+        // Company policy: OT below this threshold is not counted (0 = count per minute).
+        'ot_minimum_minutes' => 0,
+        // Company policy: rendered OT is floored to blocks of N minutes (1 = per-minute, no block flooring).
+        'ot_block_minutes' => 1,
         // Company policy: unpaid break between the end of regular hours and the start of OT, so with 60 a shift
         // ending at 6:00 PM counts OT from 7:00 PM. Default only; the owner sets it in Admin > System Settings.
         'ot_break_minutes' => 0,

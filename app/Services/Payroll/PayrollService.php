@@ -880,12 +880,20 @@ class PayrollService
             return collect();
         }
 
+        $overpayments = $firstRun->adjustments()
+            ->where('kind', PayrollAdjustment::KIND_DEDUCTION)
+            ->where('category', 'overpayment')
+            ->whereIn('employee_id', $employeeIds)
+            ->get(['employee_id', 'amount'])
+            ->groupBy('employee_id')
+            ->map(fn ($rows) => (float) $rows->sum('amount'));
+
         return $firstRun->payslips()
             ->whereIn('employee_id', $employeeIds)
             ->get(['employee_id', 'basic_pay', 'absences', 'tardiness', 'unpaid_leave', 'ot_pay', 'holiday_pay', 'night_diff_pay', 'taxable_allowances'])
-            ->mapWithKeys(function (Payslip $p) {
+            ->mapWithKeys(function (Payslip $p) use ($overpayments) {
                 $basicEarned = (float) $p->basic_pay - (float) $p->absences - (float) $p->tardiness - (float) $p->unpaid_leave;
-                $sssable = max(0.0, $basicEarned + (float) $p->ot_pay + (float) $p->holiday_pay + (float) $p->night_diff_pay + (float) $p->taxable_allowances);
+                $sssable = max(0.0, $basicEarned + (float) $p->ot_pay + (float) $p->holiday_pay + (float) $p->night_diff_pay + (float) $p->taxable_allowances - ($overpayments[$p->employee_id] ?? 0.0));
 
                 return [$p->employee_id => round($sssable, 2)];
             });

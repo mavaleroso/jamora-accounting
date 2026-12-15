@@ -171,3 +171,14 @@ test('the overtime form tells staff when overtime counts', function () {
     ($this->as)($this->owner)->get('/employee-management/requests')->assertOk()
         ->assertInertia(fn (Assert $page) => $page->where('overtimePolicy', ['break_minutes' => 60, 'ceiling' => '00:00']));
 });
+
+test('overtime is calculated per minute without minimum threshold or block flooring', function () {
+    // Default shift ends 18:00:00 with 0 OT break: 22 mins and 47 mins are both counted per minute.
+    $twentyTwoMins = ($this->workOvertime)('2026-10-12', '18:22:00');
+    $fortySevenMins = ($this->workOvertime)('2026-10-13', '18:47:00');
+
+    expect((float) $twentyTwoMins->ot_hours)->toBe(round(22 / 60, 2))
+        ->and((float) $twentyTwoMins->ot_hours_approved)->toBe(round(22 / 60, 2))
+        ->and((float) $fortySevenMins->ot_hours)->toBe(round(47 / 60, 2))
+        ->and((float) $fortySevenMins->ot_hours_approved)->toBe(round(47 / 60, 2));
+});

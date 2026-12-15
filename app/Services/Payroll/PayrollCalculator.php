@@ -282,7 +282,8 @@ class PayrollCalculator
         // and actual company payroll sheets.
         $share = $this->contributionShare($period);
         $contributionBase = $payType === 'monthly' ? $monthlyRate : max(0, $basicEarned) * $period->periodsPerMonth();
-        $currentCutoffSssEarnings = max(0.0, $basicEarned + $otPay + $holidayPay + $nightDiffPay + $taxableAllowances);
+        $overpayment = (float) $adjustments->where('kind', PayrollAdjustment::KIND_DEDUCTION)->where('category', 'overpayment')->sum('amount');
+        $currentCutoffSssEarnings = max(0.0, $basicEarned + $otPay + $holidayPay + $nightDiffPay + $taxableAllowances - $overpayment);
         $sssBase = ($this->contributionSchedule() === 'second_cutoff' && $period->isSecondCutoff() && $priorCutoffEarnings !== null)
             ? round($priorCutoffEarnings + $currentCutoffSssEarnings, 2)
             : $contributionBase;

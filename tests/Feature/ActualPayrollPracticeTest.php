@@ -5,11 +5,13 @@ use App\Models\DtrEntry;
 use App\Models\Employee;
 use App\Models\EmployeeBenefit;
 use App\Models\Entity;
+use App\Models\Holiday;
 use App\Models\JournalEntry;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
-use App\Models\Payslip;
 use App\Models\User;
+use App\Services\People\AttendanceCalculator;
+use App\Support\SystemSettings;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Database\Seeders\AccountingSetupSeeder;
@@ -180,13 +182,87 @@ test('reproduces actual JAM Opticus Sept 1-15 and Sept 16-30 payrolls, GL postin
     // Printable landscape Payroll Sheet renders departments, subtotals, and positive loan totals.
     ($this->as)()->get("/payroll/runs/{$run2->id}/sheet")
         ->assertOk()
+        ->assertDontSee('sig-col')
         ->assertSee('JAM Opticus Corp.')
         ->assertSee('PERIOD COVERED: 09/16/2026 - 09/30/2026')
+        ->assertSee('MONTHLY DE MINIMIS BENEFITS')
+        ->assertSee('TOTAL MONTHLY SALARY')
+        ->assertSee('Daily Allowance')
+        ->assertSee('Absent late Deduction')
+        ->assertSee('Approved/Reviewed by:')
         ->assertSee('Department: HUMAN RESOURCES')
         ->assertSee('Department: OPERATIONS (GT)')
         ->assertSee('Department: WAREHOUSE (GT)')
         ->assertSee('1,032.07')
         ->assertSee('38,012.61');
+});
+
+test('payroll sheet formats non-zero less adjustments as negative and keeps holiday pay in allow_bonus', function () {
+    $period = PayrollPeriod::create([
+        'entity_id' => $this->entity->id, 'code' => 'PP-2026-11-2', 'frequency' => 'semi_monthly',
+        'start_date' => '2026-11-16', 'end_date' => '2026-11-30', 'pay_date' => '2026-12-05', 'status' => 'open',
+    ]);
+
+    seedRangeDtrs($this->sheila, '2026-11-16', '2026-11-30', [
+        '2026-11-30' => ['day_type' => 'regular_holiday'],
+    ]);
+
+    ($this->as)()->post("/payroll/runs/periods/{$period->id}/compute")->assertSessionHasNoErrors();
+    $run = PayrollRun::where('payroll_period_id', $period->id)->firstOrFail();
+
+    ($this->as)()->post("/payroll/runs/{$run->id}/adjustments", [
+        'employee_id' => $this->sheila->id,
+        'category' => 'other_deduction',
+        'amount' => 475.00,
+    ])->assertSessionHasNoErrors();
+
+    $response = ($this->as)()->get("/payroll/runs/{$run->id}/sheet")->assertOk();
+    $groups = $response->viewData('groups');
+    $sheilaRow = collect($groups)->flatMap(fn ($g) => $g['rows'])->firstWhere('employee_code', '42');
+
+    expect($sheilaRow['allow_bonus'])->toBe(475.0)
+        ->and($sheilaRow['ot_amount'])->toBe(0.0)
+        ->and($sheilaRow['absent_late_deduction'])->toBe(0.0)
+        ->and($sheilaRow['adj_less'])->toBe(475.0);
+
+    $response->assertSee('-475.00');
+});
+
+test('late punch on a scheduled regular holiday deducts tardiness and caps regular hours to schedule', function () {
+    Holiday::firstOrCreate(
+        ['holiday_date' => '2026-11-30', 'entity_id' => null],
+        ['name' => 'Bonifacio Day', 'type' => 'regular', 'scope' => 'national']
+    );
+
+    $dtr = DtrEntry::create([
+        'entity_id' => $this->entity->id,
+        'employee_id' => $this->sheila->id,
+        'work_date' => '2026-11-30',
+        'time_in' => '09:06:46',
+        'break_out' => '12:09:01',
+        'break_in' => '12:57:58',
+        'time_out' => '18:06:51',
+        'status' => DtrEntry::STATUS_APPROVED,
+    ]);
+
+    app(AttendanceCalculator::class)->compute($dtr)->save();
+    $dtr->refresh();
+
+    expect((float) $dtr->tardiness_minutes)->toBe(6.0)
+        ->and((float) $dtr->regular_hours)->toBe(7.9)
+        ->and($dtr->attendance_status)->toBe('late');
+
+    $period = PayrollPeriod::create([
+        'entity_id' => $this->entity->id, 'code' => 'PP-2026-11-2', 'frequency' => 'semi_monthly',
+        'start_date' => '2026-11-16', 'end_date' => '2026-11-30', 'pay_date' => '2026-12-05', 'status' => 'open',
+    ]);
+    seedRangeDtrs($this->sheila, '2026-11-16', '2026-11-28');
+
+    ($this->as)()->post("/payroll/runs/periods/{$period->id}/compute")->assertSessionHasNoErrors();
+    $slip = PayrollRun::where('payroll_period_id', $period->id)->firstOrFail()->payslips()->where('employee_id', $this->sheila->id)->firstOrFail();
+
+    expect((float) $slip->holiday_pay)->toBe(469.06)
+        ->and((float) $slip->tardiness)->toBe(5.94);
 });
 
 test('admin can toggle payroll contribution schedule and philhealth mode in system settings', function () {
@@ -195,8 +271,8 @@ test('admin can toggle payroll contribution schedule and philhealth mode in syst
         'philhealth_mode' => 'statutory_5pct',
     ])->assertSessionHasNoErrors();
 
-    expect(app(\App\Support\SystemSettings::class)->payrollContributionSchedule())->toBe('split')
-        ->and(app(\App\Support\SystemSettings::class)->payrollPhilhealthMode())->toBe('statutory_5pct');
+    expect(app(SystemSettings::class)->payrollContributionSchedule())->toBe('split')
+        ->and(app(SystemSettings::class)->payrollPhilhealthMode())->toBe('statutory_5pct');
 });
 
 test('semi-monthly period generation can create only 1-15, only 16-end, or both cut-offs', function () {
