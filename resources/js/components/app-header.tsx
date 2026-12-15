@@ -6,6 +6,7 @@ import { CommandPaletteButton } from '@/components/command-palette';
 import { EntitySwitcher } from '@/components/entity-switcher';
 import LayoutToggleDropdown from '@/components/layout-toggle-dropdown';
 import { OPEN_MENU_EVENT } from '@/components/mobile-tab-bar';
+import { OpticalStatusBadge } from '@/components/optical-status-badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
@@ -119,6 +120,7 @@ export function AppHeader({ breadcrumbs = [] }: Props) {
                         )}
                     </div>
                     {isEntityScopedPath(url) && <EntitySwitcher variant="header" />}
+                    <OpticalStatusBadge />
                     <div className="max-md:hidden">
                         <CommandPaletteButton />
                     </div>

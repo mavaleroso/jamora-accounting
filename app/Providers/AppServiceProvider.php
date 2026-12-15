@@ -6,7 +6,7 @@ use App\Models\AttendanceRequest;
 use App\Models\DtrEntry;
 use App\Models\LeaveRequest;
 use App\Models\ShiftRoster;
-use App\Services\Optical\OpticalDatabase;
+use App\Services\Optical\OpticalApiClient;
 use App\Services\Optical\OpticalSource;
 use App\Support\Audit\AuditLogger;
 use App\Support\EntityContext;
@@ -37,8 +37,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(AuditLogger::class);
         $this->app->scoped(SystemSettings::class);
         $this->app->scoped(ViewMode::class);
-        // The optical POS is read straight from its database.
-        $this->app->scoped(OpticalSource::class, OpticalDatabase::class);
+        // The optical POS is accessed exclusively over its HTTP API.
+        $this->app->scoped(OpticalSource::class, OpticalApiClient::class);
     }
 
     /**

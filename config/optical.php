@@ -5,25 +5,18 @@
 | Optical POS (optical-new) integration
 |--------------------------------------------------------------------------
 |
-| Accounting reads optical-new's database directly (the read-only "optical" connection in config/database.php), so
-| what it shows of the POS is what the POS holds right now: stock on hand, services, users and passwords are read
-| live and never copied. The books themselves cannot be read live — a ledger keeps its own journal entries, which
-| are approved, closed with their period and reversed rather than changed — so new and changed POS records are
-| booked on their own as they appear:
-|
-|   payment on an order      → customer deposit in the collecting entity (Dr cash/clearing, Cr Customer Deposits)
-|   order completed          → invoice per owning entity, deposits applied, cost of goods sold at decoded cost
-|   order un-completed       → everything booked for it is reversed
-|   supplier delivery        → inventory received not billed (Dr Inventory, Cr Goods Received Not Billed)
-|   defective/expired/return → inventory write-off or return to supplier
-|
-| Who owns what (from the proposal): JAM Opticus sells optical products (wholesale and retail) and does edging and
-| repair; A. Jamora Optical and AL Jamora Optical bill clinical services. The clinic branch that takes the
-| customer's money "collects" for JAM Opticus's share and owes it to JAM Opticus (Due to / Due from).
+| Accounting communicates with optical-new exclusively via its authenticated HTTP API (/api/v1/accounting/*).
+| Direct MySQL database connections are not used, and background/navigation syncing is disabled so optical data
+| is only persisted in accounting when a Sales Invoice is explicitly posted/proceeded.
 |
 */
 
 return [
+    // HTTP API connection to optical-new.
+    'api_base_url' => rtrim((string) env('OPTICAL_API_BASE_URL', ''), '/'),
+    'api_token' => (string) env('OPTICAL_API_TOKEN', ''),
+    'api_timeout' => (int) env('OPTICAL_API_TIMEOUT', 10),
+
     // Time zone optical-new stores its timestamps in (its app.timezone).
     'timezone' => env('OPTICAL_TIMEZONE', 'UTC'),
 
@@ -32,14 +25,9 @@ return [
     'storage_path' => env('OPTICAL_STORAGE_PATH'),
     'public_url' => env('OPTICAL_PUBLIC_URL', 'http://optical-new.test'),
 
-    // New POS records are booked on their own, with or without a scheduler. Page visits do it (shared hosting):
-    // before a page is built, payments and orders that changed in the POS are booked at most once every
-    // auto_refresh_seconds, within auto_refresh_budget_seconds; after the page has been sent, staff and stock (large
-    // tables) once every auto_refresh_slow_seconds, within background_budget_seconds. A backlog continues on the
-    // next visit (or all at once with "php artisan accounting:sync-optical"). Where a scheduler runs
-    // ("accounting:sync-optical --auto" every minute), page visits leave the work to it. 0 turns page visits off.
-    'auto_refresh_seconds' => (int) env('OPTICAL_AUTO_REFRESH_SECONDS', 15),
-    'auto_refresh_slow_seconds' => (int) env('OPTICAL_AUTO_REFRESH_SLOW_SECONDS', 120),
+    // Navigation/background auto-sync is disabled (0) so switching pages never triggers syncs or writes data.
+    'auto_refresh_seconds' => (int) env('OPTICAL_AUTO_REFRESH_SECONDS', 0),
+    'auto_refresh_slow_seconds' => (int) env('OPTICAL_AUTO_REFRESH_SLOW_SECONDS', 0),
     'auto_refresh_budget_seconds' => (int) env('OPTICAL_AUTO_REFRESH_BUDGET_SECONDS', 3),
     'background_budget_seconds' => (int) env('OPTICAL_BACKGROUND_BUDGET_SECONDS', 20),
 

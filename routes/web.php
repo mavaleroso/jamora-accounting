@@ -65,6 +65,13 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', function () {
     if (auth()->check()) {
         $user = auth()->user();
+        if (
+            $user->hasRole('Payroll Only')
+            && ! $user->hasAnyRole([RoleEnum::Admin->value, RoleEnum::Accountant->value, RoleEnum::AccountingRetainer->value])
+        ) {
+            return redirect()->route('payroll.runs.index');
+        }
+
         // Employees, and an Admin in the employee view, land on their portal.
         if ($user->hasRole(RoleEnum::Employee->value) || app(ViewMode::class)->asEmployee($user)) {
             return redirect()->route('employee-management.portal.index');
@@ -518,6 +525,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::prefix('integration/optical')->name('integration.optical.')->group(function () {
         Route::controller(OpticalSyncController::class)->group(function () {
+            Route::get('health', 'health')->name('health');
             Route::get('/', 'index')
                 ->name('index')
                 ->middleware('permission:integration.optical.view|integration.optical.sync');

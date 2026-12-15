@@ -6,7 +6,7 @@ import { overviewNavItem, useNavGroups } from '@/hooks/use-nav-groups';
 import { APP_BRAND } from '@/lib/entities';
 
 export function AppSidebar() {
-    const { groups, isEmployee } = useNavGroups();
+    const { groups, isFlat } = useNavGroups();
 
     return (
         <Sidebar collapsible="icon" variant="inset">
@@ -18,8 +18,8 @@ export function AppSidebar() {
             </SidebarHeader>
 
             <SidebarContent>
-                {isEmployee ? (
-                    // Employees only have their own self-service pages: list them flat, without a parent group.
+                {isFlat ? (
+                    // Flat roles (Employee self-service, Payroll Only): list pages directly without Overview or parent group.
                     <NavMain items={groups.flatMap((group) => group.items)} />
                 ) : (
                     <>

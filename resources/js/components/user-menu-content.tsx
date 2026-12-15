@@ -19,7 +19,9 @@ export function UserMenuContent({ user }: Props) {
     // Dual-role users (e.g. Accountant + Employee, or Admin with an employee record) can switch between workspace and employee view.
     const otherView = auth.viewMode ? (auth.viewMode === 'admin' ? 'employee' : 'admin') : null;
     const primaryRole = (auth.user?.roles ?? []).find((r) => r !== 'Employee');
-    const workspaceLabel = primaryRole ? `${primaryRole.toLowerCase()} view` : 'admin view';
+    const cleanPrimaryRole = primaryRole ? primaryRole.replace(/\s+Only$/i, '') : undefined;
+    const activeRoleLabel = auth.viewMode === 'employee' ? 'Employee' : (cleanPrimaryRole ?? 'Admin');
+    const workspaceLabel = cleanPrimaryRole ? `${cleanPrimaryRole.toLowerCase()} view` : 'admin view';
     const otherViewLabel = otherView === 'employee' ? 'employee view' : workspaceLabel;
     const OtherViewIcon = otherView === 'admin' ? ShieldCheck : UserRound;
 
@@ -44,18 +46,23 @@ export function UserMenuContent({ user }: Props) {
                     </Link>
                 </DropdownMenuItem>
                 {otherView && (
-                    <DropdownMenuItem
-                        className="cursor-pointer"
-                        disabled={switching}
-                        data-test="view-mode-switch"
-                        onSelect={() => {
-                            cleanup();
-                            switchTo(otherView);
-                        }}
-                    >
-                        <OtherViewIcon className="mr-2" />
-                        Switch to {otherViewLabel}
-                    </DropdownMenuItem>
+                    <>
+                        <div className="text-muted-foreground px-2 py-1 text-[11px]">
+                            Viewing as <span className="text-foreground font-semibold">{activeRoleLabel}</span>
+                        </div>
+                        <DropdownMenuItem
+                            className="cursor-pointer"
+                            disabled={switching}
+                            data-test="view-mode-switch"
+                            onSelect={() => {
+                                cleanup();
+                                switchTo(otherView);
+                            }}
+                        >
+                            <OtherViewIcon className="mr-2" />
+                            Switch to {otherViewLabel}
+                        </DropdownMenuItem>
+                    </>
                 )}
             </DropdownMenuGroup>
             <DropdownMenuSeparator />

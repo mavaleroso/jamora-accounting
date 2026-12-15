@@ -4,36 +4,35 @@ namespace App\Services\Optical;
 
 use App\Models\Entity;
 use App\Models\Invoice;
-use Illuminate\Database\ConnectionInterface;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
  * Reflects confirmed Sales Invoices (and subsequent payment updates) from jamora-accounting back onto the matching
- * existing order in optical-new's database over the dedicated writable `optical_write` connection.
+ * existing order in optical-new via its authenticated HTTP API (/api/v1/accounting/orders/{id}/*).
  *
  * Never creates synthetic orders in optical-new — sales always originate in optical-new so POS sales integrity stays
- * 100% accurate. On confirm, stamps the BIR SI no. (`orders.si` + `order_sales_invoices`), updates
- * `amount_paid`/`payment_status`/`completed`/`delivered`, and ensures every physical stock unit attached to that
- * order is marked `is_sold`.
+ * 100% accurate. On confirm, optical-new stamps the BIR SI no., updates amount_paid/payment_status/completed/delivered,
+ * and marks attached physical stock rows as is_sold.
  */
 class OpticalInvoiceWriter
 {
-    public const CONNECTION = 'optical_write';
-
-    /** @var array<string, bool> */
-    protected array $schema = [];
+    public function __construct(
+        protected OpticalSource $source,
+    ) {}
 
     public function isEnabled(): bool
     {
         return (bool) config('optical.write_back_invoices', true)
-            && filled(config('database.connections.'.self::CONNECTION.'.database'));
+            && filled(config('optical.api_base_url'))
+            && filled(config('optical.api_token'));
     }
 
     /**
-     * Reflect a confirmed Sales Invoice into optical-new. Idempotent: skips if already synced,
+     * Reflect a confirmed Sales Invoice into optical-new via API. Idempotent: skips if already synced,
      * if it is an opening balance, or if the invoice originally came from optical-new sync.
      */
     public function syncInvoice(Invoice $invoice): void
@@ -46,56 +45,52 @@ class OpticalInvoiceWriter
             return;
         }
 
-        $invoice->loadMissing(['lines', 'partner', 'costCenter', 'entity']);
+        $invoice->loadMissing(['entity']);
 
         try {
-            $result = $this->db()->transaction(function () use ($invoice) {
-                $now = now(config('optical.timezone', 'UTC'))->toDateTimeString();
-                $releaseAt = $invoice->invoice_date
-                    ? $invoice->invoice_date->copy()->setTime(now()->hour, now()->minute, now()->second)->toDateTimeString()
-                    : $now;
-                $siNo = $invoice->bir_si_or_no ?: $invoice->invoice_no;
-                $entity = $invoice->entity ?? Entity::query()->find($invoice->entity_id);
-                $entityCode = $entity?->code ?? 'JAM_OPTICUS';
+            $orderId = $invoice->optical_order_id ? (int) $invoice->optical_order_id : null;
+            $jobSlip = trim((string) ($invoice->job_slip_no ?? ''));
 
-                $existingOrder = null;
-                if ($invoice->optical_order_id) {
-                    $existingOrder = $this->db()->table('orders')
-                        ->whereNull('deleted_at')
-                        ->where('id', (int) $invoice->optical_order_id)
-                        ->first();
-                }
+            if (! $orderId && $jobSlip !== '') {
+                $matched = $this->source->findOrderBySlip($jobSlip);
+                $orderId = isset($matched['id']) ? (int) $matched['id'] : null;
+            }
 
-                $jobSlip = trim((string) ($invoice->job_slip_no ?? ''));
-                if (! $existingOrder && $jobSlip !== '') {
-                    $existingOrder = $this->db()->table('orders')
-                        ->whereNull('deleted_at')
-                        ->where('ts_no', $jobSlip)
-                        ->orderByDesc('id')
-                        ->first();
-                }
-
-                if (! $existingOrder) {
-                    return null;
-                }
-
-                return $this->updateExistingOrder($existingOrder, $invoice, $entityCode, $siNo, $releaseAt, $now);
-            });
-
-            if ($result === null) {
+            if (! $orderId) {
                 return;
             }
 
+            $releaseAt = $invoice->invoice_date
+                ? $invoice->invoice_date->copy()->setTime(now()->hour, now()->minute, now()->second)->toDateTimeString()
+                : now(config('optical.timezone', 'UTC'))->toDateTimeString();
+            $siNo = $invoice->bir_si_or_no ?: $invoice->invoice_no;
+            $entity = $invoice->entity ?? Entity::query()->find($invoice->entity_id);
+            $entityCode = $entity?->code ?? 'JAM_OPTICUS';
+
+            $response = $this->client()->post("orders/{$orderId}/invoice", [
+                'entity_code' => $entityCode,
+                'si_no' => $siNo,
+                'amount_paid' => round((float) $invoice->amount_paid, 2),
+                'payment_status' => $this->paymentStatus($invoice),
+                'release_at' => $releaseAt,
+            ]);
+
+            if (! $response->successful()) {
+                throw new \RuntimeException('HTTP '.$response->status().': '.($response->json('message') ?? $response->body()));
+            }
+
+            $data = (array) $response->json('data', []);
+
             $invoice->update([
-                'optical_order_id' => $result['order_id'],
-                'optical_sync_status' => $result['status'],
-                'optical_sync_note' => $result['note'],
+                'optical_order_id' => (int) ($data['order_id'] ?? $orderId),
+                'optical_sync_status' => 'synced',
+                'optical_sync_note' => (string) ($data['note'] ?? "Linked to optical-new Order #{$orderId}, stamped SI {$siNo}."),
             ]);
 
             Cache::forget('optical.stock-summary');
         } catch (Throwable $e) {
             report($e);
-            Log::warning('Optical write-back failed for invoice '.$invoice->invoice_no, [
+            Log::warning('Optical API write-back failed for invoice '.$invoice->invoice_no, [
                 'invoice_id' => $invoice->id,
                 'error' => $e->getMessage(),
             ]);
@@ -108,7 +103,7 @@ class OpticalInvoiceWriter
     }
 
     /**
-     * Keep `orders.amount_paid` and `orders.payment_status` in sync when payments are collected against an invoice
+     * Keep `orders.amount_paid` and `orders.payment_status` in sync via API when payments are collected against an invoice
      * already linked to an `optical-new` order.
      */
     public function syncPaymentStatus(Invoice $invoice): void
@@ -118,17 +113,21 @@ class OpticalInvoiceWriter
         }
 
         try {
-            $now = now(config('optical.timezone', 'UTC'))->toDateTimeString();
-            $this->db()->table('orders')
-                ->where('id', $invoice->optical_order_id)
-                ->update([
-                    'amount_paid' => round((float) $invoice->amount_paid, 2),
-                    'payment_status' => $this->paymentStatus($invoice),
-                    'updated_at' => $now,
+            $response = $this->client()->patch("orders/{$invoice->optical_order_id}/payment-status", [
+                'amount_paid' => round((float) $invoice->amount_paid, 2),
+                'payment_status' => $this->paymentStatus($invoice),
+            ]);
+
+            if (! $response->successful()) {
+                Log::warning('Optical API payment status update failed for invoice '.$invoice->invoice_no, [
+                    'invoice_id' => $invoice->id,
+                    'optical_order_id' => $invoice->optical_order_id,
+                    'status' => $response->status(),
                 ]);
+            }
         } catch (Throwable $e) {
             report($e);
-            Log::warning('Optical payment status update failed for invoice '.$invoice->invoice_no, [
+            Log::warning('Optical API payment status update failed for invoice '.$invoice->invoice_no, [
                 'invoice_id' => $invoice->id,
                 'optical_order_id' => $invoice->optical_order_id,
                 'error' => $e->getMessage(),
@@ -136,80 +135,14 @@ class OpticalInvoiceWriter
         }
     }
 
-    /**
-     * @return array{order_id: int, status: string, note: string}
-     */
-    protected function updateExistingOrder(object $order, Invoice $invoice, string $entityCode, string $siNo, string $releaseAt, string $now): array
+    protected function client(): PendingRequest
     {
-        $orderId = (int) $order->id;
-        $update = [
-            'amount_paid' => round((float) $invoice->amount_paid, 2),
-            'payment_status' => $this->paymentStatus($invoice),
-            'updated_at' => $now,
-        ];
+        $baseUrl = rtrim((string) config('optical.api_base_url'), '/');
 
-        if (empty($order->si)) {
-            $update['si'] = $siNo;
-        }
-        if (empty($order->completed)) {
-            $update['completed'] = $releaseAt;
-        }
-        if (empty($order->delivered)) {
-            $update['delivered'] = $releaseAt;
-        }
-
-        $this->db()->table('orders')->where('id', $orderId)->update($update);
-        $this->upsertSalesInvoiceRow($orderId, $entityCode, $siNo, $now);
-
-        // Ensure every physical stock item attached to this Job Slip is marked is_sold.
-        $orderItems = $this->db()->table('order_items')
-            ->where('order_id', $orderId)
-            ->whereNull('deleted_at')
-            ->get(['products_type', 'products_id']);
-
-        $markedCount = 0;
-        foreach ($orderItems as $item) {
-            $table = $this->stockTableForClass((string) $item->products_type);
-            if (! $table) {
-                continue;
-            }
-            $affected = $this->db()->table($table)
-                ->where('id', (int) $item->products_id)
-                ->whereNull('is_sold')
-                ->update(['is_sold' => $releaseAt, 'updated_at' => $now]);
-            $markedCount += $affected;
-        }
-
-        $note = "Linked to optical-new Job Slip {$order->ts_no} (Order #{$orderId}), stamped SI {$siNo}"
-            .($markedCount > 0 ? ", marked {$markedCount} stock item(s) sold." : '.');
-
-        return ['order_id' => $orderId, 'status' => 'synced', 'note' => $note];
-    }
-
-    protected function upsertSalesInvoiceRow(int $orderId, string $entityCode, string $siNo, string $now): void
-    {
-        if (! $this->hasTable('order_sales_invoices')) {
-            return;
-        }
-
-        $exists = $this->db()->table('order_sales_invoices')
-            ->where('order_id', $orderId)
-            ->where('entity_code', $entityCode)
-            ->first(['id']);
-
-        if ($exists) {
-            $this->db()->table('order_sales_invoices')
-                ->where('id', $exists->id)
-                ->update(['si_no' => $siNo, 'updated_at' => $now]);
-        } else {
-            $this->db()->table('order_sales_invoices')->insert([
-                'order_id' => $orderId,
-                'entity_code' => $entityCode,
-                'si_no' => $siNo,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ]);
-        }
+        return Http::baseUrl($baseUrl.'/api/v1/accounting')
+            ->withToken((string) config('optical.api_token'))
+            ->acceptJson()
+            ->timeout((int) config('optical.api_timeout', 10));
     }
 
     protected function paymentStatus(Invoice $invoice): string
@@ -221,31 +154,5 @@ class OpticalInvoiceWriter
         }
 
         return $paid > 0 ? 'partial' : 'unpaid';
-    }
-
-    protected function stockTableForClass(string $class): ?string
-    {
-        foreach (OpticalDatabase::STOCK as $def) {
-            if ($def['class'] === $class) {
-                return $def['table'];
-            }
-        }
-
-        return null;
-    }
-
-    protected function db(): ConnectionInterface
-    {
-        return DB::connection(self::CONNECTION);
-    }
-
-    protected function hasTable(string $table): bool
-    {
-        return $this->schema["table:{$table}"] ??= $this->db()->getSchemaBuilder()->hasTable($table);
-    }
-
-    protected function hasColumn(string $table, string $column): bool
-    {
-        return $this->schema["{$table}.{$column}"] ??= $this->hasTable($table) && $this->db()->getSchemaBuilder()->hasColumn($table, $column);
     }
 }

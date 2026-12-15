@@ -364,7 +364,7 @@ class OpeningBalancesController extends Controller
 
         if (! $currentEntity || $currentEntity->code !== $productEntityCode) {
             throw ValidationException::withMessages([
-                'inventory' => "Opening inventory from the optical database is posted under {$productEntityCode} only.",
+                'inventory' => "Opening inventory from the optical-new API is posted under {$productEntityCode} only.",
             ]);
         }
 
@@ -381,7 +381,7 @@ class OpeningBalancesController extends Controller
 
         if (! $this->opticalStock->isConfigured()) {
             throw ValidationException::withMessages([
-                'inventory' => 'The optical inventory database connection is not configured.',
+                'inventory' => 'The optical-new API connection is not configured.',
             ]);
         }
 
@@ -391,7 +391,7 @@ class OpeningBalancesController extends Controller
 
         if ($amount <= 0) {
             throw ValidationException::withMessages([
-                'inventory' => 'The optical inventory database returned a zero stock valuation; nothing was posted.',
+                'inventory' => 'The optical-new API returned a zero stock valuation; nothing was posted.',
             ]);
         }
 
@@ -401,7 +401,7 @@ class OpeningBalancesController extends Controller
             $invAccount = $this->account('1200');
             $obe = $this->account('3900');
             $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
-            $memo = "Opening inventory as of ".self::CUTOFF_DATE." from optical DB ({$itemCount} items)";
+            $memo = "Opening inventory as of ".self::CUTOFF_DATE." from optical-new API ({$itemCount} items)";
 
             $this->cash->journal([
                 'journal_id' => $journal->id,

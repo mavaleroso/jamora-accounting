@@ -162,28 +162,65 @@ class OpticalRouter
     }
 
     /**
+     * Resolve the partner identity for an optical order without writing to the database.
+     *
+     * @param  array<string, mixed>  $order
+     * @return array{code: string, external_id: string, type: string, name: string}
+     */
+    public function resolvePartnerIdentity(array $order): array
+    {
+        $name = trim((string) ($order['customer_name'] ?? ''));
+
+        [$code, $externalId, $type, $resolvedName] = match (true) {
+            ! empty($order['is_wholesale_order']) && ! empty($order['wholesale_client_id']) => ['OPT-C'.$order['wholesale_client_id'], 'client:'.$order['wholesale_client_id'], 'wholesale', $name ?: 'Wholesale client '.$order['wholesale_client_id']],
+            ! empty($order['patient_id']) => ['OPT-P'.$order['patient_id'], 'patient:'.$order['patient_id'], 'patient', $name ?: 'Patient '.$order['patient_id']],
+            default => ['OPT-WALKIN', 'walkin', 'customer', 'Walk-in customers (Optical POS)'],
+        };
+
+        return [
+            'code' => $code,
+            'external_id' => $externalId,
+            'type' => $type,
+            'name' => $resolvedName,
+        ];
+    }
+
+    /**
+     * Read-only lookup for an already-saved partner matching the optical order.
+     *
+     * @param  array<string, mixed>  $order
+     */
+    public function findExistingPartner(array $order, Entity $entity): ?Partner
+    {
+        $identity = $this->resolvePartnerIdentity($order);
+
+        return Partner::query()
+            ->withoutGlobalScope('entity')
+            ->where('entity_id', $entity->id)
+            ->where('code', $identity['code'])
+            ->first();
+    }
+
+    /**
      * The customer's record in $entity's books: the wholesale client, the patient, or the shared walk-in customer.
      *
      * @param  array<string, mixed>  $order
      */
     public function partnerFor(array $order, Entity $entity): Partner
     {
-        $name = trim((string) ($order['customer_name'] ?? ''));
+        $identity = $this->resolvePartnerIdentity($order);
 
-        [$code, $externalId, $type, $name] = match (true) {
-            ! empty($order['is_wholesale_order']) && ! empty($order['wholesale_client_id']) => ['OPT-C'.$order['wholesale_client_id'], 'client:'.$order['wholesale_client_id'], 'wholesale', $name ?: 'Wholesale client '.$order['wholesale_client_id']],
-            ! empty($order['patient_id']) => ['OPT-P'.$order['patient_id'], 'patient:'.$order['patient_id'], 'patient', $name ?: 'Patient '.$order['patient_id']],
-            default => ['OPT-WALKIN', 'walkin', 'customer', 'Walk-in customers (Optical POS)'],
-        };
+        $partner = Partner::query()->withoutGlobalScope('entity')->firstOrNew([
+            'entity_id' => $entity->id,
+            'code' => $identity['code'],
+        ]);
 
-        $partner = Partner::query()->withoutGlobalScope('entity')->firstOrNew(['entity_id' => $entity->id, 'code' => $code]);
-
-        if (! $partner->exists || ($type !== 'customer' && $partner->name !== $name)) {
+        if (! $partner->exists || ($identity['type'] !== 'customer' && $partner->name !== $identity['name'])) {
             $partner->fill([
-                'name' => $name,
-                'type' => $type,
+                'name' => $identity['name'],
+                'type' => $identity['type'],
                 'external_source' => 'optical',
-                'external_id' => $externalId,
+                'external_id' => $identity['external_id'],
                 'is_active' => true,
             ])->save();
         }

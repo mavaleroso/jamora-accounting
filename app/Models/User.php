@@ -48,13 +48,13 @@ class User extends Authenticatable
     }
 
     /**
-     * Companies whose employees the Employee Directory lists: every active company for the Admin and the Accountant,
-     * who keep all the companies' employee records; the companies they can open for everyone else. The company
-     * switcher still follows accessibleEntities().
+     * Companies whose employees the Employee Directory lists: every active company for the Admin, Accountant,
+     * Payroll Only, or anyone managing the employee directory; the companies they can open for everyone else.
+     * The company switcher still follows accessibleEntities().
      */
     public function directoryEntities(): Builder
     {
-        return $this->hasAnyRole([RoleEnum::Admin->value, RoleEnum::Accountant->value])
+        return ($this->hasAnyRole([RoleEnum::Admin->value, RoleEnum::Accountant->value, 'Payroll Only']) || $this->can('libraries.employees.manage'))
             ? Entity::query()->where('entities.is_active', true)
             : $this->accessibleEntities();
     }

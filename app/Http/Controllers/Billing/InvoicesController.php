@@ -174,31 +174,10 @@ class InvoicesController extends Controller
                 ->with('status', 'Sales invoices must be issued from an Optical POS order. Select an unbilled order from the Ready to Bill queue.');
         }
 
-        $localItems = InventoryItem::query()
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get(['id', 'sku', 'name', 'category', 'selling_price', 'wholesale_price', 'unit_cost', 'qty_on_hand'])
-            ->map(fn (InventoryItem $i) => [
-                'id' => $i->id,
-                'sku' => $i->sku,
-                'name' => $i->name,
-                'line_type' => 'product',
-                'category' => $i->category,
-                'selling_price' => (string) $i->selling_price,
-                'wholesale_price' => $i->wholesale_price !== null ? (string) $i->wholesale_price : null,
-                'unit_cost' => (string) ($i->unit_cost ?? '0.00'),
-                'qty_on_hand' => (string) $i->qty_on_hand,
-            ])
-            ->values()
-            ->all();
-
-        // Direct database read from the optical database (OpticalDatabase::catalogItems) when configured
-        $opticalCatalog = $this->opticalSource->isConfigured() ? $this->opticalSource->catalogItems() : [];
-
         return Inertia::render('billing/invoices/form/page', [
             'partners' => Partner::query()->where('is_active', true)->orderBy('name')->get(['id', 'code', 'name', 'type']),
             'costCenters' => $costCenters,
-            'items' => array_merge($localItems, $opticalCatalog),
+            'items' => [],
             'bankAccounts' => $this->bankAccounts(),
             'paymentMethods' => CashMovementService::METHODS,
             'vatRate' => (float) config('accounting.vat_rate', 0.12),
@@ -252,7 +231,12 @@ class InvoicesController extends Controller
 
         $data = $request->validate([
             'cost_center_id' => [$hasBranches ? 'required' : 'nullable', 'integer', Rule::exists('cost_centers', 'id')->where('entity_id', $entityId)],
-            'partner_id' => ['required', 'integer', 'exists:partners,id'],
+            'partner_id' => ['nullable', 'integer', 'exists:partners,id'],
+            'optical_customer' => ['nullable', 'array'],
+            'optical_customer.code' => ['nullable', 'string', 'max:100'],
+            'optical_customer.name' => ['nullable', 'string', 'max:255'],
+            'optical_customer.type' => ['nullable', 'string', 'in:patient,wholesale,customer'],
+            'optical_customer.external_id' => ['nullable', 'string', 'max:100'],
             'invoice_no' => ['required', 'string', 'max:100', Rule::unique('invoices', 'invoice_no')->where('entity_id', $entityId)],
             'bir_si_or_no' => ['nullable', 'string', 'max:100'],
             'job_slip_no' => ['nullable', 'string', 'max:100'],
@@ -277,13 +261,13 @@ class InvoicesController extends Controller
             'cheque_bank_today' => ['nullable', 'string', 'max:120'],
             'cheque_date_today' => ['nullable', 'date'],
             'bank_account_id_today' => ['nullable', 'integer', 'exists:bank_accounts,id'],
-            'lines' => ['required', 'array', 'min:1'],
-            'lines.*.description' => ['required', 'string', 'max:255'],
-            'lines.*.line_type' => ['required', 'string', 'in:product,service,edging,repair,eye_exam'],
+            'lines' => ['nullable', 'array'],
+            'lines.*.description' => ['required_with:lines', 'string', 'max:255'],
+            'lines.*.line_type' => ['required_with:lines', 'string', 'in:product,service,edging,repair,eye_exam'],
             'lines.*.inventory_item_id' => ['nullable'],
             'lines.*.optical_item_ref' => ['nullable', 'string', 'max:120'],
-            'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
-            'lines.*.unit_price' => ['required', 'numeric', 'min:0'],
+            'lines.*.quantity' => ['required_with:lines', 'numeric', 'gt:0'],
+            'lines.*.unit_price' => ['required_with:lines', 'numeric', 'min:0'],
             'lines.*.discount_type' => ['nullable', 'string', Rule::in(InvoiceService::DISCOUNT_TYPES)],
             'lines.*.discount_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'lines.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
@@ -295,6 +279,8 @@ class InvoicesController extends Controller
             'optical_order_id.required' => 'Sales invoices can only be issued from an existing Optical POS order.',
         ], ['lines.*.description' => 'line description', 'lines.*.quantity' => 'quantity', 'lines.*.unit_price' => 'unit price']);
 
+        $posOrder = null;
+        $currentEntity = app(EntityContext::class)->current();
         if ($this->opticalSource->isConfigured()) {
             $posOrder = $this->opticalSource->ordersById([(int) $data['optical_order_id']])[0] ?? null;
             if (! $posOrder || ! empty($posOrder['deleted_at'])) {
@@ -303,7 +289,6 @@ class InvoicesController extends Controller
                 ])->withInput();
             }
 
-            $currentEntity = app(EntityContext::class)->current();
             $expectedEntity = $this->expectedEntityForOrder($posOrder);
             if ($currentEntity && $expectedEntity && (int) $expectedEntity->id !== (int) $currentEntity->id) {
                 return back()->withErrors([
@@ -312,14 +297,66 @@ class InvoicesController extends Controller
             }
         }
 
-        $lines = $data['lines'];
-        unset($data['lines']);
+        if (empty($data['partner_id']) && ! $posOrder && empty($data['optical_customer']['code'])) {
+            return back()->withErrors([
+                'partner_id' => 'Please select a patient or customer.',
+            ])->withInput();
+        }
+
+        $lines = $data['lines'] ?? [];
+        $opticalCustomer = $data['optical_customer'] ?? null;
+        unset($data['lines'], $data['optical_customer']);
+
+        if ($posOrder) {
+            // Optical POS order fields (customer, pricing type, lines, prices, discounts) are strictly read-only.
+            $prefill = $this->buildPrefillFromOpticalOrder($posOrder, collect());
+            $lines = $prefill['lines'];
+            $data['pricing_type'] = $prefill['is_wholesale_order'] ? 'wholesale' : 'retail';
+            $data['job_slip_no'] = $prefill['ts_no'] !== '' ? $prefill['ts_no'] : ($data['job_slip_no'] ?? null);
+            $data['is_senior_pwd'] = (bool) $prefill['is_senior_pwd'];
+            $data['partner_id'] = null;
+        }
+
+        if ($lines === []) {
+            return back()->withErrors([
+                'lines' => 'At least one invoice line is required.',
+            ])->withInput();
+        }
 
         $data['is_senior_pwd'] = (bool) ($data['is_senior_pwd'] ?? false);
         $data['is_vat_exempt'] = $data['is_senior_pwd'] || (bool) ($data['is_vat_exempt'] ?? false);
         $data['due_date'] ??= $data['invoice_date'];
 
-        $invoice = $this->invoiceService->create($data, $lines, (int) $request->user()->id);
+        $invoice = \Illuminate\Support\Facades\DB::transaction(function () use ($data, $lines, $posOrder, $opticalCustomer, $currentEntity, $request) {
+            if (empty($data['partner_id']) && $currentEntity) {
+                if ($posOrder) {
+                    $data['partner_id'] = $this->opticalRouter->partnerFor($posOrder, $currentEntity)->id;
+                } elseif (! empty($opticalCustomer['code'])) {
+                    $partner = \App\Models\Partner::query()->withoutGlobalScope('entity')->firstOrNew([
+                        'entity_id' => $currentEntity->id,
+                        'code' => (string) $opticalCustomer['code'],
+                    ]);
+                    if (! $partner->exists) {
+                        $partner->fill([
+                            'name' => (string) ($opticalCustomer['name'] ?? $opticalCustomer['code']),
+                            'type' => (string) ($opticalCustomer['type'] ?? 'patient'),
+                            'external_source' => 'optical',
+                            'external_id' => (string) ($opticalCustomer['external_id'] ?? $opticalCustomer['code']),
+                            'is_active' => true,
+                        ])->save();
+                    }
+                    $data['partner_id'] = $partner->id;
+                }
+            }
+
+            if (empty($data['partner_id'])) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'partner_id' => 'Please select a patient or customer.',
+                ]);
+            }
+
+            return $this->invoiceService->create($data, $lines, (int) $request->user()->id);
+        });
 
         $exceededDiscount = $invoice->status === 'draft' && ! empty($data['post_immediately'])
             ? $this->invoiceService->exceedsRegularDiscountThreshold($invoice)
@@ -513,7 +550,8 @@ class InvoicesController extends Controller
     protected function buildPrefillFromOpticalOrder(array $order, $costCenters): array
     {
         $entity = app(EntityContext::class)->current();
-        $partner = $entity ? $this->opticalRouter->partnerFor($order, $entity) : null;
+        $identity = $this->opticalRouter->resolvePartnerIdentity($order);
+        $partner = $entity ? $this->opticalRouter->findExistingPartner($order, $entity) : null;
 
         // Match branch string (e.g. "A.JAMORA") against active cost centers.
         $branchRaw = strtolower(trim((string) ($order['branch'] ?? '')));
@@ -591,6 +629,15 @@ class InvoicesController extends Controller
             ? 'Walk-in patient: '.$order['walkin_name']
             : '';
 
+        $paymentTypeRaw = strtolower(trim((string) ($order['payment_type'] ?? '')));
+        $mappedPaymentMethod = match ($paymentTypeRaw) {
+            'card' => 'card',
+            'e_wallet', 'gcash' => 'gcash',
+            'cheque', 'check' => 'cheque',
+            'bank_transfer' => 'bank_transfer',
+            default => 'cash',
+        };
+
         return [
             'id' => (int) $order['id'],
             'ts_no' => (string) ($order['ts_no'] ?? ''),
@@ -600,10 +647,12 @@ class InvoicesController extends Controller
             'payable_total' => (string) ($order['payable_total'] ?? '0.00'),
             'amount_paid' => (string) ($order['amount_paid'] ?? '0.00'),
             'payment_status' => (string) ($order['payment_status'] ?? 'unpaid'),
+            'payment_method' => $mappedPaymentMethod,
             'category' => $order['category'] ?? null,
             'is_senior_pwd' => $isSenior,
             'partner_id' => $partner?->id,
-            'partner_name' => $partner?->name,
+            'partner_name' => $partner?->name ?? $identity['name'],
+            'optical_customer' => $identity,
             'cost_center_id' => $matchedCostCenter?->id,
             'invoice_date' => $releaseDate,
             'notes' => $walkinNote,

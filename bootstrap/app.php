@@ -3,7 +3,6 @@
 use App\Http\Middleware\AuditTrailMiddleware;
 use App\Http\Middleware\HandleAppearance;
 use App\Http\Middleware\HandleInertiaRequests;
-use App\Http\Middleware\KeepOpticalCurrent;
 use App\Http\Middleware\MergeSessionChanges;
 use App\Http\Middleware\RunDueTasks;
 use App\Http\Middleware\SetCurrentEntity;
@@ -39,7 +38,6 @@ return Application::configure(basePath: dirname(__DIR__))
             ConvertEmptyStringsToNull::class,
             HandleAppearance::class,
             SetCurrentEntity::class,
-            KeepOpticalCurrent::class,
             HandleInertiaRequests::class,
             AuditTrailMiddleware::class,
             RunDueTasks::class,

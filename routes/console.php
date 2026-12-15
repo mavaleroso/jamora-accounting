@@ -68,8 +68,5 @@ Artisan::command('housekeeping:run', function (DueTasks $tasks) {
     return 0;
 })->purpose('Do the housekeeping that is due: close finished attendance days (payroll relies on them) and keep the compliance calendar current');
 
-// None of this needs a scheduler: page visits do it (KeepOpticalCurrent, RunDueTasks). Where one can run
-// ("* * * * * php artisan schedule:run"), it does the same work on time even when nobody visits.
-Schedule::command('accounting:sync-optical --auto')->everyMinute()->withoutOverlapping();
 // Payroll relies on the closed days: without them absences go undeducted and unworked holidays unpaid.
 Schedule::command('housekeeping:run')->everyTenMinutes()->withoutOverlapping();

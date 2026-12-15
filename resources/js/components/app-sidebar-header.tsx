@@ -3,6 +3,7 @@ import { Breadcrumbs } from '@/components/breadcrumbs';
 import { CommandPaletteButton } from '@/components/command-palette';
 import { EntitySwitcher } from '@/components/entity-switcher';
 import LayoutToggleDropdown from '@/components/layout-toggle-dropdown';
+import { OpticalStatusBadge } from '@/components/optical-status-badge';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import type { BreadcrumbItem as BreadcrumbItemType } from '@/types';
 import { usePage } from '@inertiajs/react';
@@ -37,6 +38,7 @@ export function AppSidebarHeader({ breadcrumbs = [] }: { breadcrumbs?: Breadcrum
                 <Breadcrumbs breadcrumbs={breadcrumbs} />
             </div>
             {showEntitySwitcher ? <EntitySwitcher variant="header" /> : null}
+            <OpticalStatusBadge />
             <div className="max-md:hidden">
                 <CommandPaletteButton />
             </div>

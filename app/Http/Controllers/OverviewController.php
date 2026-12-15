@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\RoleEnum;
 use App\Models\AccountingPeriod;
 use App\Models\AttendanceRequest;
 use App\Models\AuditTrail;
@@ -25,6 +26,7 @@ use App\Models\SyncRun;
 use App\Models\TaxCode;
 use App\Models\User;
 use App\Models\Vendor;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -40,8 +42,17 @@ use Spatie\Permission\Models\Role;
  */
 class OverviewController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request): Response|RedirectResponse
     {
+        $user = $request->user();
+        if (
+            $user
+            && $user->hasRole('Payroll Only')
+            && ! $user->hasAnyRole([RoleEnum::Admin->value, RoleEnum::Accountant->value, RoleEnum::AccountingRetainer->value])
+        ) {
+            return redirect()->route('payroll.runs.index');
+        }
+
         return Inertia::render('overview', [
             'modules' => Inertia::defer(fn () => $this->modules($request->user())),
         ]);

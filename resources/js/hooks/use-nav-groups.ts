@@ -266,7 +266,7 @@ const adminNavItems: NavItem[] = [
  * The sidebar's module groups, filtered to what the signed-in user may access.
  * Shared by the sidebar and the Overview page so both stay in sync.
  */
-export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
+export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean; isFlat: boolean } {
     const { props } = usePage<SharedData>();
     const auth = props?.auth;
     // Dual-role users (e.g. Accountant + Employee) see their workspace menu by default and switch to Employee POV on demand.
@@ -274,8 +274,35 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
     const onlyEmployee = roles.length > 0 && roles.every((r) => r === 'Employee');
     const viewingAsEmployee = auth?.viewMode === 'employee';
     const isEmployee = onlyEmployee || viewingAsEmployee;
+    const isPayrollOnly =
+        !viewingAsEmployee &&
+        roles.includes('Payroll Only') &&
+        !roles.some((r) => ['Admin', 'Accountant', 'Accounting Retainer'].includes(r));
     const can = (permission: string) => hasPermission(auth, permission);
     const canAny = (permissions: string[]) => hasAnyPermission(auth, permissions);
+
+    if (isPayrollOnly) {
+        const payrollOnlyItems = employeeMgmtNavItems.filter((item) => {
+            switch (item.href) {
+                case '/libraries/employees':
+                    return can('libraries.employees.manage');
+                case '/payroll/runs':
+                    return canAny(['payroll.view', 'payroll.run']);
+                case '/employee-management/benefits':
+                    return canAny(['payroll.manage', 'libraries.employees.manage']);
+                case '/employee-management/compliance':
+                    return canAny(['compliance.view', 'compliance.manage', 'compliance.verify']);
+                default:
+                    return false;
+            }
+        });
+
+        return {
+            groups: payrollOnlyItems.length > 0 ? [{ title: 'Payroll', icon: Banknote, items: payrollOnlyItems }] : [],
+            isEmployee: false,
+            isFlat: true,
+        };
+    }
 
     const userCount = props.userCount ?? 0;
     const roleCount = props.roleCount ?? 0;
@@ -566,5 +593,5 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean } {
               },
           ];
 
-    return { groups: groups.filter((group) => group.items.length > 0), isEmployee };
+    return { groups: groups.filter((group) => group.items.length > 0), isEmployee, isFlat: isEmployee };
 }

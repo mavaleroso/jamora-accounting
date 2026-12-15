@@ -72,13 +72,13 @@ function NavGroupDropdown({ group, activeUrl }: { group: NavGroup; activeUrl?: s
 }
 
 export function AppNavbarNav({ className }: { className?: string }) {
-    const { groups, isEmployee } = useNavGroups();
+    const { groups, isFlat } = useNavGroups();
     const activeUrl = useActiveUrl(groups);
     const OverviewIcon = overviewNavItem.icon;
 
     return (
         <nav className={cn('hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto lg:flex', className)}>
-            {!isEmployee && (
+            {!isFlat && (
                 <Link
                     href={overviewNavItem.href}
                     prefetch
@@ -88,8 +88,8 @@ export function AppNavbarNav({ className }: { className?: string }) {
                     {overviewNavItem.title}
                 </Link>
             )}
-            {isEmployee
-                ? // Employees have only a handful of pages: show them as a flat row, no dropdowns.
+            {isFlat
+                ? // Flat roles (Employee self-service, Payroll Only): show their pages directly without dropdowns.
                   groups
                       .flatMap((group) => group.items)
                       .map((item) => (
@@ -144,20 +144,30 @@ function MobileNavLink({ item, active, onNavigate }: { item: NavItem; active: bo
 
 /** Full navigation list for the navbar layout's slide-out menu on small screens. */
 export function AppNavbarMobileNav({ onNavigate }: { onNavigate?: () => void }) {
-    const { groups, isEmployee } = useNavGroups();
+    const { groups, isFlat } = useNavGroups();
     const activeUrl = useActiveUrl(groups);
 
     return (
         <nav className="flex flex-col gap-4 overflow-y-auto p-3">
-            {!isEmployee && <MobileNavLink item={overviewNavItem} active={hrefOf(overviewNavItem.href) === activeUrl} onNavigate={onNavigate} />}
-            {groups.map((group) => (
-                <div key={group.title} className="space-y-1">
-                    <p className="text-sidebar-foreground/50 px-3 text-[10px] font-semibold tracking-wider uppercase">{group.title}</p>
-                    {(group.hub ? [group.hub] : group.items).map((item) => (
-                        <MobileNavLink key={item.title} item={item} active={hrefOf(item.href) === activeUrl} onNavigate={onNavigate} />
-                    ))}
+            {!isFlat && <MobileNavLink item={overviewNavItem} active={hrefOf(overviewNavItem.href) === activeUrl} onNavigate={onNavigate} />}
+            {isFlat ? (
+                <div className="space-y-1">
+                    {groups
+                        .flatMap((group) => group.items)
+                        .map((item) => (
+                            <MobileNavLink key={item.title} item={item} active={hrefOf(item.href) === activeUrl} onNavigate={onNavigate} />
+                        ))}
                 </div>
-            ))}
+            ) : (
+                groups.map((group) => (
+                    <div key={group.title} className="space-y-1">
+                        <p className="text-sidebar-foreground/50 px-3 text-[10px] font-semibold tracking-wider uppercase">{group.title}</p>
+                        {(group.hub ? [group.hub] : group.items).map((item) => (
+                            <MobileNavLink key={item.title} item={item} active={hrefOf(item.href) === activeUrl} onNavigate={onNavigate} />
+                        ))}
+                    </div>
+                ))
+            )}
         </nav>
     );
 }

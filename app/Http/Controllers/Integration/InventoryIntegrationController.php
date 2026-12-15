@@ -128,7 +128,7 @@ class InventoryIntegrationController extends Controller
     protected function stockSummary(OpticalStock $stock, bool $refresh): array
     {
         if (! $stock->isConfigured()) {
-            return [null, 'The optical POS database is not configured.'];
+            return [null, 'The optical-new API is not configured.'];
         }
 
         try {
@@ -136,7 +136,7 @@ class InventoryIntegrationController extends Controller
         } catch (\Throwable $e) {
             report($e);
 
-            return [null, 'Could not read stock from the optical POS: '.$e->getMessage()];
+            return [null, 'Could not read stock from the optical-new API: '.$e->getMessage()];
         }
     }
 

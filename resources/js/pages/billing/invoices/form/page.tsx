@@ -12,12 +12,13 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { TableShell } from '@/components/ui/table-shell';
 import { Textarea } from '@/components/ui/textarea';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import AppLayout from '@/layouts/app-layout';
 import type { BreadcrumbItem } from '@/types';
 import { Head, Link, useForm } from '@inertiajs/react';
-import { AlertTriangleIcon, ClipboardCheckIcon, InfoIcon, PlusIcon, SearchIcon, Trash2Icon } from 'lucide-react';
+import { AlertTriangleIcon, ClipboardCheckIcon, InfoIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 type Partner = { id: number; code: string; name: string; type: string };
@@ -68,6 +69,13 @@ type Line = {
     notes: string;
 };
 
+type OpticalCustomer = {
+    code: string;
+    name: string;
+    type: string;
+    external_id: string;
+};
+
 type PrefillOrder = {
     id: number;
     ts_no: string;
@@ -77,10 +85,12 @@ type PrefillOrder = {
     payable_total: string;
     amount_paid: string;
     payment_status: string;
+    payment_method?: string;
     category: string | null;
     is_senior_pwd: boolean;
     partner_id: number | null;
     partner_name: string | null;
+    optical_customer?: OpticalCustomer | null;
     cost_center_id: number | null;
     invoice_date: string;
     notes: string;
@@ -215,6 +225,8 @@ export default function InvoiceFormPage({
 }: Props) {
     const defaultBranchId = prefillOrder?.cost_center_id ?? costCenters[0]?.id ?? '';
     const initialDate = prefillOrder?.invoice_date || todayIso();
+    const initialPaidToday =
+        prefillOrder && Number(prefillOrder.amount_paid || 0) > 0 ? Number(prefillOrder.amount_paid).toFixed(2) : '0.00';
     const initialLines: Line[] =
         prefillOrder && prefillOrder.lines.length > 0 ? prefillOrder.lines : [blankLine()];
 
@@ -237,6 +249,7 @@ export default function InvoiceFormPage({
         optical_order_id: prefillOrder?.id ?? (null as number | null),
         cost_center_id: defaultBranchId as number | '',
         partner_id: (prefillOrder?.partner_id ?? '') as number | '',
+        optical_customer: (prefillOrder?.optical_customer ?? null) as OpticalCustomer | null,
         invoice_no: nextInvoiceNo,
         bir_si_or_no: nextInvoiceNo,
         job_slip_no: prefillOrder?.ts_no ?? '',
@@ -249,9 +262,9 @@ export default function InvoiceFormPage({
         patient_share: '' as string,
         payers: [] as PayerShare[],
         post_immediately: true,
-        amount_paid_today: '0.00',
+        amount_paid_today: initialPaidToday,
         payment_payer_id_today: '' as string,
-        payment_method_today: 'cash',
+        payment_method_today: prefillOrder?.payment_method || 'cash',
         payment_reference_today: '',
         cheque_bank_today: '',
         cheque_date_today: initialDate,
@@ -263,29 +276,6 @@ export default function InvoiceFormPage({
     const [patientShareManual, setPatientShareManual] = useState(false);
     const [lookingUpSlip, setLookingUpSlip] = useState(false);
     const [slipMessage, setSlipMessage] = useState<string | null>(null);
-
-    const itemById = useMemo(() => new Map(items.map((i) => [String(i.id), i])), [items]);
-    const priceFor = (item: Item, pricing: string) =>
-        pricing === 'wholesale' && item.wholesale_price ? item.wholesale_price : item.selling_price;
-
-    const updateLine = (index: number, patch: Partial<Line>) =>
-        setData(
-            'lines',
-            data.lines.map((l, i) => (i === index ? { ...l, ...patch } : l)),
-        );
-
-    const pickItem = (index: number, id: number | string | '') => {
-        const item = id === '' ? undefined : itemById.get(String(id));
-        const opticalRef = typeof id === 'string' && id.startsWith('opt:') ? id : null;
-        updateLine(index, {
-            inventory_item_id: id,
-            optical_item_ref: opticalRef,
-            line_type: item?.line_type ?? data.lines[index].line_type,
-            description: item ? item.name : data.lines[index].description,
-            unit_price: item ? Number(priceFor(item, data.pricing_type)).toFixed(2) : data.lines[index].unit_price,
-            unit_cost: item?.unit_cost ? Number(item.unit_cost).toFixed(2) : '0.00',
-        });
-    };
 
     const lookupJobSlip = async () => {
         const slip = data.job_slip_no.trim();
@@ -318,10 +308,13 @@ export default function InvoiceFormPage({
                     ...prev,
                     optical_order_id: prefill.id,
                     cost_center_id: prefill.cost_center_id ?? prev.cost_center_id,
-                    partner_id: prefill.partner_id ?? prev.partner_id,
+                    partner_id: prefill.partner_id ?? '',
+                    optical_customer: prefill.optical_customer ?? null,
                     pricing_type: prefill.is_wholesale_order ? 'wholesale' : 'retail',
                     invoice_date: prefill.invoice_date || prev.invoice_date,
                     due_date: prefill.invoice_date || prev.due_date,
+                    amount_paid_today: Number(prefill.amount_paid || 0) > 0 ? Number(prefill.amount_paid).toFixed(2) : '0.00',
+                    payment_method_today: prefill.payment_method || prev.payment_method_today,
                     notes: prefill.notes || prev.notes,
                     lines: prefill.lines.length > 0 ? prefill.lines : prev.lines,
                 }));
@@ -589,14 +582,27 @@ export default function InvoiceFormPage({
                                     </div>
 
                                     <div className="grid gap-1.5 sm:col-span-2">
-                                        <Label>Patient / customer *</Label>
-                                        <Combobox
-                                            options={allPartners.map((p) => ({ id: p.id, name: `${p.name} · ${p.code}` }))}
-                                            value={data.partner_id}
-                                            onValueChange={(v) => setData('partner_id', v)}
-                                            placeholder="Search patient or customer…"
-                                            aria-invalid={!!errors.partner_id}
-                                        />
+                                        <Label className="flex items-center gap-1.5">
+                                            <span>Patient / customer</span>
+                                            <LockIcon className="text-muted-foreground size-3" />
+                                        </Label>
+                                        <div className="bg-muted/40 flex min-h-9 items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-sm">
+                                            <span className="font-medium">
+                                                {allPartners.find((p) => p.id === data.partner_id)?.name ??
+                                                    linkedOrder?.partner_name ??
+                                                    data.optical_customer?.name ??
+                                                    linkedOrder?.customer_name ??
+                                                    '—'}
+                                            </span>
+                                            {data.optical_customer?.code && (
+                                                <span className="text-muted-foreground font-mono text-xs">{data.optical_customer.code}</span>
+                                            )}
+                                        </div>
+                                        {data.partner_id === '' && data.optical_customer && (
+                                            <p className="text-muted-foreground text-xs">
+                                                New POS customer <strong>{data.optical_customer.name}</strong> ({data.optical_customer.code}) will be saved only when this invoice is posted.
+                                            </p>
+                                        )}
                                         <InputError message={errors.partner_id} />
                                     </div>
 
@@ -628,248 +634,86 @@ export default function InvoiceFormPage({
                                 </CardContent>
                             </Card>
 
-                            {/* Section 3.2 & 3.3 Line fields & Per-line discount computation */}
+                            {/* Section 3.2 & 3.3 Line fields & Per-line discount computation (read-only from Optical POS) */}
                             <Card>
                                 <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
                                     <div className="space-y-1.5">
-                                        <CardTitle className="text-base">2. Line items & discounts</CardTitle>
+                                        <CardTitle className="flex items-center gap-2 text-base">
+                                            <span>2. Line items & discounts</span>
+                                            <Badge variant="secondary" className="gap-1 text-xs font-normal">
+                                                <LockIcon className="size-3" />
+                                                Read-only
+                                            </Badge>
+                                        </CardTitle>
                                         <CardDescription>
-                                            Tag prices are VAT-inclusive. Choose one discount type per line (Regular and Senior/PWD are never combined on the same line).
+                                            Read-only from Optical POS. Items, quantities, prices, and discounts cannot be edited here.
                                         </CardDescription>
                                     </div>
-                                    <ToggleGroup
-                                        type="single"
-                                        variant="outline"
-                                        size="sm"
-                                        value={data.pricing_type}
-                                        onValueChange={(v) => v && setData('pricing_type', v as 'retail' | 'wholesale')}
-                                    >
-                                        <ToggleGroupItem value="retail" className="px-3">
-                                            Retail
-                                        </ToggleGroupItem>
-                                        <ToggleGroupItem value="wholesale" className="px-3">
-                                            Wholesale
-                                        </ToggleGroupItem>
-                                    </ToggleGroup>
+                                    <Badge variant="outline" className="capitalize">
+                                        {data.pricing_type}
+                                    </Badge>
                                 </CardHeader>
                                 <CardContent className="flex flex-col gap-4">
                                     <InputError message={errors.lines} />
-                                    {data.lines.map((line, i) => {
-                                        const calc = computedLines[i];
-                                        return (
-                                            <div key={i} className="bg-muted/20 space-y-3 rounded-lg border p-3.5">
-                                                <div className="grid gap-3 md:grid-cols-12">
-                                                    <div className="grid gap-1.5 md:col-span-3">
-                                                        <Label className="text-xs">Type</Label>
-                                                        <Select
-                                                            value={line.line_type}
-                                                            onValueChange={(v) => updateLine(i, { line_type: v })}
-                                                        >
-                                                            <SelectTrigger>
-                                                                <SelectValue />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                {LINE_TYPES.map((t) => (
-                                                                    <SelectItem key={t.value} value={t.value}>
-                                                                        {t.label}
-                                                                    </SelectItem>
-                                                                ))}
-                                                            </SelectContent>
-                                                        </Select>
-                                                    </div>
-
-                                                    <div className="grid gap-1.5 md:col-span-5">
-                                                        <Label className="text-xs">Item or service *</Label>
-                                                        {items.length > 0 && (
-                                                            <Combobox
-                                                                options={items.map((it) => ({
-                                                                    id: it.id,
-                                                                    name: `${it.name} · ${it.sku} (₱${formatAmount(it.selling_price)})`,
-                                                                }))}
-                                                                value={line.inventory_item_id}
-                                                                onValueChange={(v) => pickItem(i, v)}
-                                                                placeholder="Pick from inventory / service catalog…"
-                                                            />
-                                                        )}
-                                                        <Input
-                                                            value={line.description}
-                                                            onChange={(e) => updateLine(i, { description: e.target.value })}
-                                                            placeholder="Item or service description"
-                                                            aria-invalid={!!lineError(i, 'description')}
-                                                        />
-                                                        <InputError message={lineError(i, 'description')} />
-                                                    </div>
-
-                                                    <div className="grid gap-1.5 md:col-span-2">
-                                                        <Label className="text-xs">Quantity *</Label>
-                                                        <Input
-                                                            type="number"
-                                                            min="1"
-                                                            step="1"
-                                                            value={line.quantity}
-                                                            onChange={(e) => updateLine(i, { quantity: e.target.value })}
-                                                            className="text-right font-mono"
-                                                        />
-                                                        <InputError message={lineError(i, 'quantity')} />
-                                                    </div>
-
-                                                    <div className="grid gap-1.5 md:col-span-2">
-                                                        <Label className="text-xs">Tag price (VAT-inc) *</Label>
-                                                        <Input
-                                                            type="number"
-                                                            min="0"
-                                                            step="0.01"
-                                                            value={line.unit_price}
-                                                            onChange={(e) => updateLine(i, { unit_price: e.target.value })}
-                                                            className="text-right font-mono"
-                                                        />
-                                                        <InputError message={lineError(i, 'unit_price')} />
-                                                    </div>
-                                                </div>
-
-                                                {/* Discount & VAT row */}
-                                                <div className="grid items-end gap-3 border-t pt-3 md:grid-cols-12">
-                                                    <div className="grid gap-1.5 md:col-span-4">
-                                                        <Label className="text-xs">Discount type *</Label>
-                                                        <Select
-                                                            value={line.discount_type}
-                                                            onValueChange={(v) =>
-                                                                updateLine(i, {
-                                                                    discount_type: v as DiscountType,
-                                                                    discount_rate: v === 'regular' ? line.discount_rate : '',
-                                                                    discount_amount: v === 'regular' ? line.discount_amount : '0.00',
-                                                                })
-                                                            }
-                                                        >
-                                                            <SelectTrigger>
-                                                                <SelectValue />
-                                                            </SelectTrigger>
-                                                            <SelectContent>
-                                                                {DISCOUNT_TYPES.map((d) => (
-                                                                    <SelectItem key={d.value} value={d.value}>
-                                                                        {d.label}
-                                                                    </SelectItem>
-                                                                ))}
-                                                            </SelectContent>
-                                                        </Select>
-                                                    </div>
-
-                                                    {line.discount_type === 'regular' && (
-                                                        <>
-                                                            <div className="grid gap-1.5 md:col-span-2">
-                                                                <div className="flex items-center justify-between">
-                                                                    <Label className="text-xs">
-                                                                        {line.discount_mode === 'rate' ? 'Rate (%)' : 'Amount (₱)'}
-                                                                    </Label>
-                                                                    <button
-                                                                        type="button"
-                                                                        className="text-primary text-[11px] underline"
-                                                                        onClick={() =>
-                                                                            updateLine(i, {
-                                                                                discount_mode: line.discount_mode === 'rate' ? 'amount' : 'rate',
-                                                                            })
-                                                                        }
-                                                                    >
-                                                                        Use {line.discount_mode === 'rate' ? '₱' : '%'}
-                                                                    </button>
-                                                                </div>
-                                                                {line.discount_mode === 'rate' ? (
-                                                                    <Input
-                                                                        type="number"
-                                                                        min="0"
-                                                                        max="100"
-                                                                        step="0.01"
-                                                                        placeholder="e.g. 10"
-                                                                        value={line.discount_rate}
-                                                                        onChange={(e) => updateLine(i, { discount_rate: e.target.value })}
-                                                                        className="text-right font-mono"
-                                                                    />
-                                                                ) : (
-                                                                    <Input
-                                                                        type="number"
-                                                                        min="0"
-                                                                        step="0.01"
-                                                                        value={line.discount_amount}
-                                                                        onChange={(e) => updateLine(i, { discount_amount: e.target.value })}
-                                                                        className="text-right font-mono"
-                                                                    />
+                                    <TableShell>
+                                        <Table>
+                                            <TableHeader>
+                                                <TableRow>
+                                                    <TableHead>Type</TableHead>
+                                                    <TableHead>Item / service</TableHead>
+                                                    <TableHead className="text-right">Qty</TableHead>
+                                                    <TableHead className="text-right">Tag price</TableHead>
+                                                    <TableHead>Discount</TableHead>
+                                                    <TableHead>VAT</TableHead>
+                                                    <TableHead className="text-right">Line total</TableHead>
+                                                </TableRow>
+                                            </TableHeader>
+                                            <TableBody>
+                                                {data.lines.map((line, i) => {
+                                                    const calc = computedLines[i];
+                                                    const typeLabel = LINE_TYPES.find((t) => t.value === line.line_type)?.label ?? line.line_type;
+                                                    const discountLabel =
+                                                        DISCOUNT_TYPES.find((d) => d.value === line.discount_type)?.label ?? line.discount_type;
+                                                    return (
+                                                        <TableRow key={i}>
+                                                            <TableCell className="whitespace-nowrap">
+                                                                <Badge variant="outline" className="text-xs">
+                                                                    {typeLabel}
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell className="font-medium">{line.description}</TableCell>
+                                                            <TableCell className="text-right font-mono tabular-nums">{line.quantity}</TableCell>
+                                                            <TableCell className="text-right font-mono tabular-nums">
+                                                                ₱{formatAmount(line.unit_price)}
+                                                            </TableCell>
+                                                            <TableCell className="text-xs">
+                                                                <div>{discountLabel}</div>
+                                                                {line.discount_type === 'regular' && Number(line.discount_amount || 0) > 0 && (
+                                                                    <div className="text-muted-foreground font-mono">
+                                                                        -₱{formatAmount(line.discount_amount)}
+                                                                    </div>
                                                                 )}
-                                                            </div>
-                                                            <div className="grid gap-1.5 md:col-span-3">
-                                                                <Label className="text-xs">Discount reason *</Label>
-                                                                <Input
-                                                                    value={line.discount_reason}
-                                                                    onChange={(e) => updateLine(i, { discount_reason: e.target.value })}
-                                                                    placeholder="Reason required"
-                                                                />
-                                                                <InputError message={lineError(i, 'discount_reason')} />
-                                                            </div>
-                                                        </>
-                                                    )}
-
-                                                    {line.discount_type === 'no_charge' && (
-                                                        <div className="grid gap-1.5 md:col-span-5">
-                                                            <Label className="text-xs">No-charge reason *</Label>
-                                                            <Input
-                                                                value={line.discount_reason}
-                                                                onChange={(e) => updateLine(i, { discount_reason: e.target.value })}
-                                                                placeholder="Warranty replacement, owner complimentary, etc."
-                                                            />
-                                                            <InputError message={lineError(i, 'discount_reason')} />
-                                                        </div>
-                                                    )}
-
-                                                    {line.discount_type !== 'regular' && line.discount_type !== 'no_charge' && (
-                                                        <div className="text-muted-foreground text-xs md:col-span-5">
-                                                            {line.discount_type === 'senior_pwd'
-                                                                ? `Removes 12% VAT (₱${formatAmount(calc.grossSales)}) then takes 20% off (-₱${formatAmount(calc.netDiscount)}).`
-                                                                : `Net sales: ₱${formatAmount(calc.netSales)} · Output VAT: ₱${formatAmount(calc.vatAmount)}`}
-                                                        </div>
-                                                    )}
-
-                                                    <div className="flex items-center justify-between gap-2 md:col-span-3">
-                                                        <div>
-                                                            <div className="text-muted-foreground text-[11px]">VAT code</div>
-                                                            <Badge variant={calc.vatCode === 'VATable' ? 'outline' : 'secondary'} className="mt-0.5 text-xs">
-                                                                {calc.vatCode}
-                                                            </Badge>
-                                                        </div>
-                                                        <div className="text-right">
-                                                            <div className="text-muted-foreground text-[11px]">Line total</div>
-                                                            <div className="font-mono text-sm font-semibold tabular-nums">
+                                                                {line.discount_reason && (
+                                                                    <div className="text-muted-foreground">{line.discount_reason}</div>
+                                                                )}
+                                                            </TableCell>
+                                                            <TableCell>
+                                                                <Badge
+                                                                    variant={calc.vatCode === 'VATable' ? 'outline' : 'secondary'}
+                                                                    className="text-xs"
+                                                                >
+                                                                    {calc.vatCode}
+                                                                </Badge>
+                                                            </TableCell>
+                                                            <TableCell className="text-right font-mono font-semibold tabular-nums">
                                                                 ₱{formatAmount(calc.lineTotal)}
-                                                            </div>
-                                                        </div>
-                                                        <Button
-                                                            type="button"
-                                                            variant="ghost"
-                                                            size="icon"
-                                                            title="Remove line"
-                                                            disabled={data.lines.length === 1}
-                                                            onClick={() =>
-                                                                setData(
-                                                                    'lines',
-                                                                    data.lines.filter((_, j) => j !== i),
-                                                                )
-                                                            }
-                                                        >
-                                                            <Trash2Icon className="size-4" />
-                                                        </Button>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
-
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        className="self-start"
-                                        onClick={() => setData('lines', [...data.lines, blankLine()])}
-                                    >
-                                        <PlusIcon className="size-4" />
-                                        Add line
-                                    </Button>
+                                                            </TableCell>
+                                                        </TableRow>
+                                                    );
+                                                })}
+                                            </TableBody>
+                                        </Table>
+                                    </TableShell>
 
                                     {totals.needsOwnerApproval && (
                                         <Alert>
@@ -1080,7 +924,7 @@ export default function InvoiceFormPage({
                                                         </SelectTrigger>
                                                         <SelectContent>
                                                             <SelectItem value="patient">
-                                                                Patient ({partners.find((p) => p.id === data.partner_id)?.name ?? 'Patient'})
+                                                                Patient ({allPartners.find((p) => p.id === data.partner_id)?.name ?? data.optical_customer?.name ?? 'Patient'})
                                                             </SelectItem>
                                                             {data.payers
                                                                 .filter((p) => p.partner_id !== '' && Number(p.amount || 0) > 0)

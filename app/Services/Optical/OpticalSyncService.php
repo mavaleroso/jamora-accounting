@@ -34,7 +34,7 @@ class OpticalSyncService
 {
     public const STREAMS = OpticalSource::STREAMS;
 
-    public const NOT_CONFIGURED = 'The optical POS database is not configured: set OPTICAL_DB_DATABASE (with OPTICAL_DB_HOST, OPTICAL_DB_USERNAME and OPTICAL_DB_PASSWORD).';
+    public const NOT_CONFIGURED = 'The optical-new API is not configured: set OPTICAL_API_BASE_URL and OPTICAL_API_TOKEN.';
 
     protected const LOCK = 'optical-sync';
 

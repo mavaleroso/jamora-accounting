@@ -16,6 +16,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -132,6 +133,32 @@ class OpticalSyncController extends Controller
             'running' => $running ? $this->progress($running) : null,
             'latest' => $latest ? [...$this->progress($latest), 'ok' => $latest->status === 'completed', 'message' => $this->outcome($latest)] : null,
         ]);
+    }
+
+    /**
+     * Lightweight read-only connection check for the navbar status badge. Cached for 30s unless ?fresh=1.
+     */
+    public function health(Request $request, OpticalSource $source): JsonResponse
+    {
+        $cacheKey = 'optical.api-health';
+        if ($request->boolean('fresh')) {
+            Cache::forget($cacheKey);
+        }
+
+        $payload = Cache::remember($cacheKey, 30, function () use ($source): array {
+            $configured = $source->isConfigured();
+            $problem = $configured ? $source->problem() : 'The optical-new API is not configured.';
+
+            return [
+                'configured' => $configured,
+                'connected' => $configured && $problem === null,
+                'label' => $source->label(),
+                'problem' => $problem,
+                'checked_at' => now()->toIso8601String(),
+            ];
+        });
+
+        return response()->json($payload);
     }
 
     /**
