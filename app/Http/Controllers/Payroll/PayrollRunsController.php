@@ -12,6 +12,7 @@ use App\Models\Payslip;
 use App\Services\Payroll\PayrollCalculator;
 use App\Services\Payroll\PayrollService;
 use App\Services\Payroll\PayslipPresenter;
+use App\Support\EntityContext;
 use App\Support\SystemSettings;
 use Carbon\Carbon;
 use Illuminate\Contracts\View\View;
@@ -92,8 +93,12 @@ class PayrollRunsController extends Controller
         ]);
     }
 
-    public function show(PayrollRun $payrollRun): Response
+    public function show(PayrollRun $payrollRun): Response|RedirectResponse
     {
+        if (! $this->belongsToCurrentEntity($payrollRun)) {
+            return redirect()->route('payroll.runs.index');
+        }
+
         $run = $payrollRun->load([
             'period', 'computer:id,firstname,lastname', 'approver:id,firstname,lastname', 'poster:id,firstname,lastname',
             'payer:id,firstname,lastname', 'journalEntry:id,entry_no,status', 'paymentJournalEntry:id,entry_no,status',
@@ -167,11 +172,15 @@ class PayrollRunsController extends Controller
 
     public function timesheetReview(PayrollPeriod $payrollPeriod): JsonResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollPeriod), 404);
+
         return response()->json($this->payrollService->timesheetReview($payrollPeriod));
     }
 
     public function closeMissingDays(PayrollPeriod $payrollPeriod): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollPeriod), 404);
+
         $summary = $this->payrollService->closeMissingDays($payrollPeriod);
         if ($summary['dates_closed'] === 0) {
             return redirect()->back()->with('status', 'No past unrecorded working days to close for this cut-off.');
@@ -187,6 +196,8 @@ class PayrollRunsController extends Controller
 
     public function compute(Request $request, PayrollPeriod $payrollPeriod): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollPeriod), 404);
+
         $run = $this->payrollService->compute($payrollPeriod, $request->user());
 
         return redirect()->route('payroll.runs.show', $run)->with('status', "Payroll for {$payrollPeriod->code} computed for {$run->headcount} employees. Review it before approving.");
@@ -194,6 +205,8 @@ class PayrollRunsController extends Controller
 
     public function recompute(Request $request, PayrollRun $payrollRun): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
+
         $this->payrollService->compute($payrollRun->period, $request->user());
 
         return redirect()->back()->with('status', 'Payroll recomputed with the latest time records, leave and adjustments.');
@@ -201,6 +214,8 @@ class PayrollRunsController extends Controller
 
     public function approve(Request $request, PayrollRun $payrollRun): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
+
         $this->payrollService->approve($payrollRun, $request->user());
 
         return redirect()->back()->with('status', 'Payroll approved. Time records for this cut-off are now locked.');
@@ -208,6 +223,8 @@ class PayrollRunsController extends Controller
 
     public function reopen(PayrollRun $payrollRun): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
+
         $this->payrollService->reopen($payrollRun);
 
         return redirect()->back()->with('status', 'Payroll returned to draft. Time records are unlocked for corrections.');
@@ -215,6 +232,8 @@ class PayrollRunsController extends Controller
 
     public function post(Request $request, PayrollRun $payrollRun): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
+
         $run = $this->payrollService->post($payrollRun, $request->user());
 
         return redirect()->back()->with('status', 'Payroll posted to the general ledger'.($run->journalEntry ? " as {$run->journalEntry->entry_no}." : '.'));
@@ -222,6 +241,8 @@ class PayrollRunsController extends Controller
 
     public function pay(Request $request, PayrollRun $payrollRun): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
+
         $data = $request->validate([
             'paid_on' => ['required', 'date'],
             // A bank account the run's company holds or shares, for employees without a payroll bank (cash or cheque).
@@ -239,6 +260,8 @@ class PayrollRunsController extends Controller
 
     public function void(PayrollRun $payrollRun): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
+
         $this->payrollService->void($payrollRun);
 
         return redirect()->route('payroll.runs.index', ['year' => $payrollRun->period->start_date->year])->with('status', "Draft {$payrollRun->run_no} voided.");
@@ -246,6 +269,8 @@ class PayrollRunsController extends Controller
 
     public function storeAdjustment(Request $request, PayrollRun $payrollRun): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
+
         if (! $payrollRun->isDraft()) {
             throw ValidationException::withMessages(['status' => 'Adjustments can only be added to a draft payroll.']);
         }
@@ -280,6 +305,8 @@ class PayrollRunsController extends Controller
 
     public function destroyAdjustment(Request $request, PayrollRun $payrollRun, PayrollAdjustment $adjustment): RedirectResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
+
         if (! $payrollRun->isDraft() || $adjustment->payroll_run_id !== $payrollRun->id) {
             throw ValidationException::withMessages(['status' => 'Adjustments can only be removed from a draft payroll.']);
         }
@@ -294,8 +321,12 @@ class PayrollRunsController extends Controller
      * Printable landscape Payroll Sheet grouped by department with subtotals, employee signature column,
      * and approver signatory block (matches actual company payroll sheet layout).
      */
-    public function sheet(PayrollRun $payrollRun): View
+    public function sheet(PayrollRun $payrollRun): View|RedirectResponse
     {
+        if (! $this->belongsToCurrentEntity($payrollRun)) {
+            return redirect()->route('payroll.runs.index');
+        }
+
         $run = $payrollRun->load(['entity:id,name', 'period', 'approver:id,firstname,lastname']);
         $periodsPerMonth = $run->period->periodsPerMonth();
         $hoursPerDay = (int) config('people.timekeeping.regular_hours_per_day', 8);
@@ -441,6 +472,7 @@ class PayrollRunsController extends Controller
      */
     public function export(PayrollRun $payrollRun, string $type): StreamedResponse
     {
+        abort_unless($this->belongsToCurrentEntity($payrollRun), 404);
         abort_unless(in_array($type, ['register', 'bank'], true), 404);
 
         $payslips = $payrollRun->payslips()->with('employee')->get()->sortBy(fn (Payslip $p) => $p->employee?->lastname)->values();
@@ -508,6 +540,13 @@ class PayrollRunsController extends Controller
             ])->values()->all();
 
         return [['Employee No.', 'Account name', 'Bank', 'Account number', 'Net pay', 'Paid from'], $rows];
+    }
+
+    private function belongsToCurrentEntity(PayrollRun|PayrollPeriod $model): bool
+    {
+        $entityId = app(EntityContext::class)->id();
+
+        return $entityId === null || (int) $model->entity_id === (int) $entityId;
     }
 
     /**

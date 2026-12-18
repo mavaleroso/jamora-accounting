@@ -13,6 +13,7 @@ use App\Models\Payslip;
 use App\Models\User;
 use App\Services\Payroll\PayrollCalculator;
 use App\Support\ChartOfAccounts;
+use App\Support\EntityContext;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Database\Seeders\AccountingSetupSeeder;
@@ -457,4 +458,29 @@ test('each employee is paid from their payroll bank, a registered bank account o
     ChartOfAccounts::ensureBankLedger($theirs, $this->entity->id);
     $save($theirs->id)->assertSessionHasNoErrors();
     expect($this->monthly->fresh()->charge_bank_account_id)->toBe($theirs->id);
+});
+
+test('switching company while viewing a payroll run redirects cleanly instead of crashing', function () {
+    $period = PayrollPeriod::create([
+        'entity_id' => $this->entity->id, 'code' => 'PP-2026-11-1', 'frequency' => 'semi_monthly',
+        'start_date' => '2026-11-01', 'end_date' => '2026-11-15', 'pay_date' => '2026-11-20', 'status' => 'open',
+    ]);
+
+    ($this->as)()->post("/payroll/runs/periods/{$period->id}/compute")->assertSessionHasNoErrors();
+    $run = PayrollRun::where('payroll_period_id', $period->id)->firstOrFail();
+
+    $other = Entity::create(['code' => 'OTHER-BR', 'name' => 'Other Clinic', 'type' => 'branch', 'status' => 'active', 'currency' => 'PHP']);
+    $this->user->entities()->attach($other->id);
+
+    $asOther = fn () => $this->actingAs($this->user)->withSession(['current_entity_id' => $other->id]);
+
+    $asOther()->get("/payroll/runs/{$run->id}")->assertRedirect(route('payroll.runs.index'));
+
+    // Simulate a fresh HTTP request where EntityContext is unresolved during route model binding.
+    app()->forgetInstance(EntityContext::class);
+    $asOther()->get("/payroll/runs/{$run->id}/sheet")->assertRedirect(route('payroll.runs.index'));
+
+    $asOther()->get("/payroll/runs/{$run->id}/export/register")->assertNotFound();
+    $asOther()->post("/payroll/runs/{$run->id}/recompute")->assertNotFound();
+    $asOther()->post("/payroll/runs/periods/{$period->id}/compute")->assertNotFound();
 });
