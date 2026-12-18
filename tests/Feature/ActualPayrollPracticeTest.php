@@ -197,7 +197,7 @@ test('reproduces actual JAM Opticus Sept 1-15 and Sept 16-30 payrolls, GL postin
         ->assertSee('38,012.61');
 });
 
-test('payroll sheet formats non-zero less adjustments as negative and keeps holiday pay in allow_bonus', function () {
+test('payroll sheet formats non-zero less adjustments as negative and puts holiday/rest-day pay in ot_amount', function () {
     $period = PayrollPeriod::create([
         'entity_id' => $this->entity->id, 'code' => 'PP-2026-11-2', 'frequency' => 'semi_monthly',
         'start_date' => '2026-11-16', 'end_date' => '2026-11-30', 'pay_date' => '2026-12-05', 'status' => 'open',
@@ -220,8 +220,8 @@ test('payroll sheet formats non-zero less adjustments as negative and keeps holi
     $groups = $response->viewData('groups');
     $sheilaRow = collect($groups)->flatMap(fn ($g) => $g['rows'])->firstWhere('employee_code', '42');
 
-    expect($sheilaRow['allow_bonus'])->toBe(475.0)
-        ->and($sheilaRow['ot_amount'])->toBe(0.0)
+    expect($sheilaRow['allow_bonus'])->toBe(0.0)
+        ->and($sheilaRow['ot_amount'])->toBe(475.0)
         ->and($sheilaRow['absent_late_deduction'])->toBe(0.0)
         ->and($sheilaRow['adj_less'])->toBe(475.0);
 

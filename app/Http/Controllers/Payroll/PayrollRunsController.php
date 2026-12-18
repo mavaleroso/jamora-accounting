@@ -346,12 +346,10 @@ class PayrollRunsController extends Controller
                 2
             );
 
-            // Allowance / bonus / commission / reimbursement + holiday/night diff premiums.
+            // Allowance / bonus / commission / reimbursement.
             $allowBonus = round(
                 (float) $benefits->filter(fn ($b) => ($b['mode'] ?? '') === 'earning' && ($b['taxable'] ?? false) && ! array_key_exists('days', $b))->sum('earning')
-                + (float) $adjustments->where('kind', PayrollAdjustment::KIND_EARNING)->whereIn('category', ['allowance', 'bonus', 'reimbursement'])->sum('amount')
-                + (float) $p->holiday_pay
-                + (float) $p->night_diff_pay,
+                + (float) $adjustments->where('kind', PayrollAdjustment::KIND_EARNING)->whereIn('category', ['allowance', 'bonus', 'reimbursement'])->sum('amount'),
                 2
             );
 
@@ -369,7 +367,7 @@ class PayrollRunsController extends Controller
             $extLoan = round((float) $adjustments->where('kind', PayrollAdjustment::KIND_DEDUCTION)->where('category', 'external_loan')->sum('amount'), 2);
 
             $periodBasic = round((float) $p->basic_pay, 2);
-            $otAmount = round((float) $p->ot_pay, 2);
+            $otAmount = round((float) $p->ot_pay + (float) $p->holiday_pay + (float) $p->night_diff_pay, 2);
             $totalSalary = round($periodBasic + $periodDeMinimis + $allowBonus + $dailyAllowance + $otAmount, 2);
 
             $absent = round((float) $p->absences + (float) $p->unpaid_leave, 2);
