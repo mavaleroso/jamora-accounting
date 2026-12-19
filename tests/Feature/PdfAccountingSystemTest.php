@@ -585,3 +585,32 @@ test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts
     expect($smIs['total_revenue'])->toBe(2000.0)
         ->and($allIs['total_revenue'])->toBeGreaterThan($smIs['total_revenue']);
 });
+
+it('normalizes empty string numeric and nullable invoice line fields to null or defaults', function () {
+    $invoice = app(InvoiceService::class)->create([
+        'cost_center_id' => $this->branch->id,
+        'partner_id' => $this->patient->id,
+        'invoice_no' => 'SI-EMPTY-STR-001',
+        'invoice_date' => now()->toDateString(),
+    ], [[
+        'line_type' => 'product',
+        'description' => 'EXCLUSIVELY MICRO FIBER',
+        'quantity' => '1',
+        'unit_price' => '30.00',
+        'discount_type' => 'regular',
+        'discount_rate' => '',
+        'discount_amount' => '0.15',
+        'discount_reason' => 'POS order discount',
+        'unit_cost' => '',
+        'tax_code_id' => '',
+        'notes' => '',
+    ]], $this->user->id);
+
+    $line = $invoice->lines->firstOrFail();
+
+    expect($line->getRawOriginal('discount_rate'))->toBeNull()
+        ->and($line->getRawOriginal('tax_code_id'))->toBeNull()
+        ->and($line->getRawOriginal('notes'))->toBeNull()
+        ->and((float) $line->getRawOriginal('unit_cost'))->toBe(0.0)
+        ->and((float) $line->discount_amount)->toBe(0.15);
+});
