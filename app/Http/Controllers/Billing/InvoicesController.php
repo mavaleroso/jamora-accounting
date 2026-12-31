@@ -6,21 +6,24 @@ use App\Http\Controllers\Controller;
 use App\Models\BankAccount;
 use App\Models\CostCenter;
 use App\Models\CustomerDeposit;
-use App\Models\InventoryItem;
+use App\Models\Entity;
 use App\Models\Invoice;
 use App\Models\InvoicePayment;
 use App\Models\Partner;
 use App\Services\Accounting\CashMovementService;
 use App\Services\Billing\InvoiceService;
+use App\Services\Optical\ClinicValuation;
 use App\Services\Optical\OpticalRouter;
 use App\Services\Optical\OpticalSource;
 use App\Support\EntityContext;
-use App\Support\SystemSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -182,9 +185,7 @@ class InvoicesController extends Controller
             'paymentMethods' => CashMovementService::METHODS,
             'vatRate' => (float) config('accounting.vat_rate', 0.12),
             'seniorDiscountRate' => InvoiceService::SENIOR_PWD_DISCOUNT_RATE,
-            'regularDiscountApprovalThresholdPct' => app(SystemSettings::class)->regularDiscountApprovalThresholdPct(),
-            'canApproveDiscounts' => (bool) request()->user()?->can('journals.approve'),
-            'nextInvoiceNo' => $this->nextInvoiceNo(),
+            'nextInvoiceNo' => $prefillOrder['issued_si'],
             'prefillOrder' => $prefillOrder,
         ]);
     }
@@ -289,6 +290,15 @@ class InvoicesController extends Controller
                 ])->withInput();
             }
 
+            if (($posOrder['ownership_version'] ?? 1) == 2 && collect($posOrder['items'])->contains(fn ($item) => empty($item['is_service']))) {
+                if (! empty($posOrder['pending_valuation'])) {
+                    throw ValidationException::withMessages(['optical_order_id' => 'Pending Valuation. Check Merchandise Transfers for missing wholesale prices before billing.']);
+                }
+                $doc = DB::table('clinic_documents')->where('order_id', $posOrder['id'])->first();
+                if (! empty($posOrder['pending_merchandise']) || ! $doc || $doc->clinic !== $posOrder['accounting_entity_code'] || $doc->revision != ($posOrder['transfer_revision'] ?? 0) || $doc->total_cents != $doc->posted_cents || DB::table('clinic_inbox')->where('transfer', $doc->uuid)->where('status', '!=', 'posted')->exists()) {
+                    throw ValidationException::withMessages(['optical_order_id' => 'Review merchandise transfers before billing.']);
+                }
+            }
             $expectedEntity = $this->expectedEntityForOrder($posOrder);
             if ($currentEntity && $expectedEntity && (int) $expectedEntity->id !== (int) $currentEntity->id) {
                 return back()->withErrors([
@@ -310,7 +320,41 @@ class InvoicesController extends Controller
         if ($posOrder) {
             // Optical POS order fields (customer, pricing type, lines, prices, discounts) are strictly read-only.
             $prefill = $this->buildPrefillFromOpticalOrder($posOrder, collect());
+            if ($prefill['issued_si'] !== '' && $data['invoice_no'] !== $prefill['issued_si']) {
+                throw ValidationException::withMessages(['invoice_no' => 'Use the sales invoice number recorded in Optical.']);
+            }
+            $data['bir_si_or_no'] = $data['invoice_no'];
+            if ($prefill['is_senior_pwd'] && (! filled($data['senior_pwd_name'] ?? null) || ! filled($data['senior_pwd_id_no'] ?? null))) {
+                throw ValidationException::withMessages(['senior_pwd_id_no' => 'Enter the name and ID number from the discount card.']);
+            }
             $lines = $prefill['lines'];
+            if (isset($doc)) {
+                $costs = ClinicValuation::costs($doc->uuid);
+                foreach ($lines as $index => $line) {
+                    if ($line['line_type'] !== 'product') {
+                        continue;
+                    }
+                    $key = $line['transfer_line'] ?? '';
+                    if (! isset($costs[$key])) {
+                        return back()->withErrors(['optical_order_id' => 'Missing posted acquisition cost for '.$line['description']]);
+                    }
+                    $lines[$index]['unit_cost'] = number_format($costs[$key] / 100, 2, '.', '');
+                    unset($costs[$key]);
+                }
+                if ($costs) {
+                    return back()->withErrors(['optical_order_id' => 'The transfer contains unmatched items. Refresh the order.']);
+                }
+            }
+            if (($posOrder['ownership_version'] ?? 1) == 2) {
+                $data['clinic_version'] = 2;
+                $data['clinic_revision'] = $posOrder['clinic_revision'];
+                $data['clinic_payable'] = $posOrder['payable_total'];
+            }
+            if (($posOrder['pricing_version'] ?? 1) == 2) {
+                $data['clinic_payable'] = $posOrder['payable_total'];
+                $data['clinic_vat'] = collect($posOrder['items'])->sum(fn ($line) => $line['pricing_cents']['vat']);
+                $data['is_vat_exempt'] = $this->opticalRouter->isVatExempt($posOrder);
+            }
             $data['pricing_type'] = $prefill['is_wholesale_order'] ? 'wholesale' : 'retail';
             $data['job_slip_no'] = $prefill['ts_no'] !== '' ? $prefill['ts_no'] : ($data['job_slip_no'] ?? null);
             $data['is_senior_pwd'] = (bool) $prefill['is_senior_pwd'];
@@ -327,12 +371,12 @@ class InvoicesController extends Controller
         $data['is_vat_exempt'] = $data['is_senior_pwd'] || (bool) ($data['is_vat_exempt'] ?? false);
         $data['due_date'] ??= $data['invoice_date'];
 
-        $invoice = \Illuminate\Support\Facades\DB::transaction(function () use ($data, $lines, $posOrder, $opticalCustomer, $currentEntity, $request) {
+        $invoice = DB::transaction(function () use ($data, $lines, $posOrder, $opticalCustomer, $currentEntity, $request) {
             if (empty($data['partner_id']) && $currentEntity) {
                 if ($posOrder) {
                     $data['partner_id'] = $this->opticalRouter->partnerFor($posOrder, $currentEntity)->id;
                 } elseif (! empty($opticalCustomer['code'])) {
-                    $partner = \App\Models\Partner::query()->withoutGlobalScope('entity')->firstOrNew([
+                    $partner = Partner::query()->withoutGlobalScope('entity')->firstOrNew([
                         'entity_id' => $currentEntity->id,
                         'code' => (string) $opticalCustomer['code'],
                     ]);
@@ -350,7 +394,7 @@ class InvoicesController extends Controller
             }
 
             if (empty($data['partner_id'])) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
+                throw ValidationException::withMessages([
                     'partner_id' => 'Please select a patient or customer.',
                 ]);
             }
@@ -358,12 +402,7 @@ class InvoicesController extends Controller
             return $this->invoiceService->create($data, $lines, (int) $request->user()->id);
         });
 
-        $exceededDiscount = $invoice->status === 'draft' && ! empty($data['post_immediately'])
-            ? $this->invoiceService->exceedsRegularDiscountThreshold($invoice)
-            : null;
-
         $statusMsg = match (true) {
-            $exceededDiscount !== null => "Invoice {$invoice->invoice_no} saved as draft for owner approval (Regular discount {$exceededDiscount}% exceeds limit).",
             $invoice->status === 'draft' => "Invoice {$invoice->invoice_no} saved as draft.",
             default => "Invoice {$invoice->invoice_no} posted to the books.",
         };
@@ -457,15 +496,6 @@ class InvoicesController extends Controller
         return BankAccount::query()->active()->orderBy('code')->get(['id', 'code', 'name', 'bank_name']);
     }
 
-    protected function nextInvoiceNo(): string
-    {
-        $prefix = 'SI-'.Carbon::now('Asia/Manila')->format('Ym').'-';
-        $last = Invoice::query()->withTrashed()->where('invoice_no', 'like', $prefix.'%')->orderByDesc('invoice_no')->value('invoice_no');
-        $next = $last ? ((int) substr($last, strlen($prefix))) + 1 : 1;
-
-        return $prefix.str_pad((string) $next, 4, '0', STR_PAD_LEFT);
-    }
-
     /**
      * Optical POS order IDs and Job Slip numbers already billed on any non-void invoice across companies,
      * preventing already-invoiced POS orders from reappearing in another company's Ready-to-Bill queue.
@@ -520,8 +550,11 @@ class InvoicesController extends Controller
      *
      * @param  array<string, mixed>  $order
      */
-    protected function expectedEntityForOrder(array $order): ?\App\Models\Entity
+    protected function expectedEntityForOrder(array $order): ?Entity
     {
+        if (($order['ownership_version'] ?? 1) == 2) {
+            return $this->opticalRouter->collectorFor($order);
+        }
         $code = null;
         if (! empty($order['is_wholesale_order'])) {
             $code = (string) config('optical.wholesale_entity', 'JAM_OPTICUS');
@@ -537,14 +570,14 @@ class InvoicesController extends Controller
             return null;
         }
 
-        return \App\Models\Entity::query()->where('code', $code)->first();
+        return Entity::query()->where('code', $code)->first();
     }
 
     /**
      * Transform a live optical-new order into prefill data for the Sales Invoice form.
      *
      * @param  array<string, mixed>  $order
-     * @param  \Illuminate\Support\Collection<int, CostCenter>  $costCenters
+     * @param  Collection<int, CostCenter>  $costCenters
      * @return array<string, mixed>
      */
     protected function buildPrefillFromOpticalOrder(array $order, $costCenters): array
@@ -568,7 +601,9 @@ class InvoicesController extends Controller
                 || ($branchNorm !== '' && (str_contains($nameNorm, $branchNorm) || str_contains($branchNorm, $nameNorm)));
         }) ?? $costCenters->first();
 
-        $isSenior = $this->opticalRouter->isVatExempt($order);
+        $isExempt = $this->opticalRouter->isVatExempt($order);
+        $pricedExempt = $isExempt && ($order['pricing_version'] ?? 1) == 2;
+        $isSenior = $isExempt && (! $pricedExempt || in_array(strtoupper(trim($order['category'] ?? '')), config('optical.vat_exempt_categories'), true));
         $lines = [];
         foreach ((array) ($order['items'] ?? []) as $item) {
             $isService = ! empty($item['is_service']);
@@ -585,18 +620,26 @@ class InvoicesController extends Controller
             $gross = (float) ($item['gross_amount'] ?? $item['amount'] ?? 0);
             $unitPrice = round($gross / $qty, 2);
             $lineDiscount = round((float) ($item['discount_amount'] ?? 0), 2);
+            if (($order['pricing_version'] ?? 1) == 2) {
+                $lineDiscount = round($gross - $item['pricing_cents']['payable'] / 100, 2);
+            }
             $stockType = (string) ($item['stock_type'] ?? '');
             $productCode = trim((string) ($item['product_code'] ?? ''));
 
             $opticalItemRef = $isService && ! empty($item['products_id'])
                 ? 'opt:service:'.(int) $item['products_id']
-                : ($stockType !== '' && $productCode !== '' ? "opt:{$stockType}:{$productCode}" : null);
+                : ($stockType !== '' && ($productCode !== '' || ! empty($item['products_id'])) ? "opt:{$stockType}:".($productCode ?: $item['products_id']) : null);
 
             $discountType = 'none';
             $discountAmount = '0.00';
             $discountReason = '';
-            if ($isSenior) {
+            if ($pricedExempt) {
+                $discountType = $isSenior ? 'senior_pwd' : 'regular';
+                $discountReason = 'VAT-exempt POS discount ('.$order['category'].')';
+                $discountAmount = number_format(($item['pricing_cents']['category'] + $item['pricing_cents']['type'] + $item['pricing_cents']['doctor']) / 100, 2, '.', '');
+            } elseif ($isSenior) {
                 $discountType = 'senior_pwd';
+                $discountReason = strtoupper(trim($order['category'] ?? '')) === 'PWD' ? 'PWD' : '';
             } elseif ($lineDiscount > 0) {
                 $discountType = 'regular';
                 $discountAmount = number_format($lineDiscount, 2, '.', '');
@@ -607,17 +650,20 @@ class InvoicesController extends Controller
 
             $lines[] = [
                 'line_type' => $lineType,
+                'transfer_line' => $item['line_uuid'] ?? null,
                 'inventory_item_id' => $opticalItemRef ?? '',
                 'optical_item_ref' => $opticalItemRef,
                 'description' => $label,
                 'quantity' => (string) $qty,
                 'unit_price' => number_format($unitPrice, 2, '.', ''),
                 'discount_type' => $discountType,
+                'pricing_cents' => ($order['pricing_version'] ?? 1) == 2 ? $item['pricing_cents'] : null,
+                'pos_exempt' => $pricedExempt ? $item['pricing_cents'] : null,
                 'discount_mode' => 'amount',
                 'discount_rate' => '',
                 'discount_amount' => $discountAmount,
                 'discount_reason' => $discountReason,
-                'unit_cost' => number_format((float) ($item['unit_cost'] ?? 0), 2, '.', ''),
+                'unit_cost' => number_format(($order['ownership_version'] ?? 1) == 2 ? ($isService ? 0 : $unitPrice) : (float) ($item['unit_cost'] ?? 0), 2, '.', ''),
                 'notes' => '',
             ];
         }
@@ -648,6 +694,7 @@ class InvoicesController extends Controller
             'amount_paid' => (string) ($order['amount_paid'] ?? '0.00'),
             'payment_status' => (string) ($order['payment_status'] ?? 'unpaid'),
             'payment_method' => $mappedPaymentMethod,
+            'issued_si' => $entity ? trim((string) $this->opticalRouter->salesInvoiceNo([...$order, 'or' => null], $entity)) : '',
             'category' => $order['category'] ?? null,
             'is_senior_pwd' => $isSenior,
             'partner_id' => $partner?->id,

@@ -170,9 +170,9 @@ test('draft, adjust, approve, post, release — end to end', function () {
     $entry = JournalEntry::with('lines.account')->findOrFail($run->journal_entry_id);
     expect((float) $entry->total_debit)->toBe((float) $entry->total_credit);
     $byCode = $entry->lines->groupBy(fn ($l) => $l->account->code)->map(fn ($ls) => round($ls->sum('debit') - $ls->sum('credit'), 2));
-    expect($byCode['6000'])->toBe(round((float) Payslip::sum('gross_pay'), 2))
-        ->and($byCode['2500'])->toBe(-round((float) Payslip::sum('net_pay'), 2))
-        ->and($byCode['1150'])->toBe(-500.0); // Cash advance credits Advances to Employees (Asset)
+    expect($byCode['5200'])->toBe(round((float) Payslip::sum('gross_pay'), 2))
+        ->and($byCode['2220'])->toBe(-round((float) Payslip::sum('net_pay'), 2))
+        ->and($byCode['1110'])->toBe(-500.0); // Cash advance credits Advances to Employees (Asset)
 
     // Released from a registered bank account of the company; nobody has a payroll bank, so it is chosen here.
     ($this->as)()->post("/payroll/runs/{$run->id}/pay", ['paid_on' => '2026-10-15'])->assertSessionHasErrors('bank_account_id');
@@ -237,9 +237,9 @@ test('benefit enrollments flow into payslips and the payroll journal entry', fun
     $entry = JournalEntry::with('lines.account')->findOrFail($run->fresh()->journal_entry_id);
     $byCode = $entry->lines->groupBy(fn ($l) => $l->account->code)->map(fn ($ls) => round($ls->sum('debit') - $ls->sum('credit'), 2));
     expect((float) $entry->total_debit)->toBe((float) $entry->total_credit)
-        ->and($byCode['6020'])->toBe(600.0)
-        ->and($byCode['2450'])->toBe(-800.0)
-        ->and($byCode->has('2440'))->toBeFalse();
+        ->and($byCode['5209'])->toBe(600.0)
+        ->and($byCode['2223'])->toBe(-800.0)
+        ->and($byCode->has('2215'))->toBeFalse();
 
     ($this->as)()->get("/payroll/runs/{$run->id}")->assertOk()
         ->assertInertia(fn (Assert $page) => $page->has('remittances', 5)->where('totals.employer_benefits', 600));

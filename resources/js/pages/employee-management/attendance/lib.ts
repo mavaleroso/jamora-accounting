@@ -209,6 +209,7 @@ export type Accomplishments = {
 };
 
 export type BranchLocation = {
+    alternate?: Pick<BranchLocation, 'name' | 'latitude' | 'longitude' | 'geofence_radius'>;
     id?: number;
     code?: string | null;
     name: string;

@@ -41,7 +41,26 @@ class FinancialStatementService
             }
         }
 
+        $sections = ['Income' => [], 'Cost of goods sold' => [], 'Operating expenses' => [], 'Other income' => [], 'Other expenses' => []];
+        foreach ($revenue as $line) {
+            $sections[(int) $line['account_code'] >= 4400 ? 'Other income' : 'Income'][] = $line;
+        }
+        foreach ($expenses as $line) {
+            $code = (int) $line['account_code'];
+            $sections[match (true) {
+                $code >= 5000 && $code <= 5100 => 'Cost of goods sold',
+                $code >= 5500 && $code < 5600 => 'Other expenses',
+                default => 'Operating expenses',
+            }][] = $line;
+        }
+        $totals = array_map(fn ($lines) => round(array_sum(array_column($lines, 'amount')), 2), $sections);
+        $grossProfit = round($totals['Income'] - $totals['Cost of goods sold'], 2);
+
         return [
+            'sections' => $sections,
+            'section_totals' => $totals,
+            'gross_profit' => $grossProfit,
+            'operating_income' => round($grossProfit - $totals['Operating expenses'], 2),
             'revenue' => $revenue,
             'expenses' => $expenses,
             'total_revenue' => round($totalRevenue, 2),
@@ -61,7 +80,7 @@ class FinancialStatementService
         $totalAssets = 0.0;
         $totalLiabilities = 0.0;
         $totalEquity = 0.0;
-        $retainedEarningsCode = config('accounting.retained_earnings_code', '3100');
+        $retainedEarningsCode = config('accounting.retained_earnings_code', '3200');
         $retainedEarningsIncluded = false;
 
         foreach ($trialBalance as $row) {
@@ -138,7 +157,7 @@ class FinancialStatementService
         $period = AccountingPeriod::findOrFail($periodId);
 
         $balances = AccountPeriodBalance::query()
-            ->with(['account'])
+            ->with(['account.accountType'])
             ->where('accounting_period_id', $periodId)
             ->whereHas('account', fn ($q) => $q->whereNotNull('cash_flow_section'))
             ->get();
@@ -155,7 +174,11 @@ class FinancialStatementService
                 continue;
             }
 
-            $change = ((float) $balance->period_debit - (float) $balance->period_credit);
+            // Net income already includes the revenue and expense accounts.
+            if ($balance->account->accountType->statement !== 'BS') {
+                continue;
+            }
+            $change = (float) $balance->period_credit - (float) $balance->period_debit;
             if (abs($change) < 0.01) {
                 continue;
             }

@@ -542,7 +542,7 @@ class DemoDataSeeder extends Seeder
         );
 
         // 8. Inventory System Items & Movements (Module 3)
-        $invAccount = Account::where('code', '1200')->first();
+        $invAccount = Account::where('code', '1209')->first();
         $inv1 = InventoryItem::updateOrCreate(
             ['entity_id' => $jamOpticus->id, 'sku' => 'FRM-RB-AVIATOR'],
             [

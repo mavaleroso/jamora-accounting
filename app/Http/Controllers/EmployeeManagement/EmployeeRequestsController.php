@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers\EmployeeManagement;
 
+use App\Enums\RoleEnum;
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceRequest;
+use App\Models\DtrEntry;
 use App\Models\Employee;
 use App\Models\Entity;
 use App\Models\LeaveBalance;
@@ -21,6 +23,7 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -299,6 +302,49 @@ class EmployeeRequestsController extends Controller
         }
 
         return redirect()->back()->with('status', "{$label} request filed{$who}. It is now waiting for approval.");
+    }
+
+    public function reopen(Request $request, EntityContext $entityContext, string $source, int $id): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user->hasRole(RoleEnum::Admin->value) && $this->employeeResolver->may($user, 'requests.approve'), 403);
+
+        DB::transaction(function () use ($user, $entityContext, $source, $id) {
+            $model = $source === 'leave' ? LeaveRequest::class : AttendanceRequest::class;
+            $item = $model::withoutEntityScope()->lockForUpdate()->findOrFail($id);
+            $this->assertEntity($item->entity_id, $user, $entityContext);
+            $employee = $item->employee()->lockForUpdate()->firstOrFail();
+            abort_if($employee->user_id === $user->id, 403);
+
+            $leave = $item instanceof LeaveRequest;
+            if ($item->status !== ($leave ? LeaveRequest::STATUS_DECLINED : 'rejected')) {
+                throw ValidationException::withMessages(['status' => 'Only declined or rejected requests can be reopened.']);
+            }
+
+            $start = $leave ? $item->start_date : $item->work_date;
+            $end = $leave ? $item->end_date : $item->work_date;
+            if (DtrEntry::withoutEntityScope()->where('employee_id', $employee->id)
+                ->whereDate('work_date', '>=', $start)->whereDate('work_date', '<=', $end)
+                ->where('status', DtrEntry::STATUS_LOCKED)->exists()) {
+                throw ValidationException::withMessages(['status' => 'Payroll is locked for the requested dates.']);
+            }
+
+            if ($leave) {
+                $this->leaveService->reopen($item, $user);
+
+                return;
+            }
+
+            if (AttendanceRequest::withoutEntityScope()->where('employee_id', $employee->id)
+                ->whereDate('work_date', $start)->where('request_type', $item->request_type)
+                ->whereIn('status', ['pending', 'approved', AttendanceRequest::STATUS_NOTED])->exists()) {
+                throw ValidationException::withMessages(['status' => 'An active request of this type already covers that day.']);
+            }
+
+            $item->update(['status' => 'pending', 'reviewed_by' => null, 'reviewed_at' => null, 'review_remarks' => null]);
+        });
+
+        return back()->with('status', 'Request returned to pending review.');
     }
 
     public function reviewLeave(Request $request, LeaveRequest $leaveRequest, EntityContext $entityContext): RedirectResponse

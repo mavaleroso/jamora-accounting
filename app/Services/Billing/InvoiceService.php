@@ -12,11 +12,11 @@ use App\Models\InvoiceReceivable;
 use App\Models\Journal;
 use App\Models\Partner;
 use App\Models\PartnerBalance;
-use App\Models\User;
 use App\Services\Accounting\CashMovementService;
 use App\Services\Optical\OpticalInvoiceWriter;
+use App\Services\Optical\OpticalSource;
 use App\Support\EntityContext;
-use App\Support\SystemSettings;
+use App\Support\WorkbookChart;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -39,6 +39,13 @@ class InvoiceService
     public function create(array $data, array $lines, int $userId): Invoice
     {
         return DB::transaction(function () use ($data, $lines, $userId) {
+            $reference = $data['bir_si_or_no'] ?? $data['invoice_no'] ?? null;
+            if ($reference && app(EntityContext::class)->current()?->code === 'JAM_OPTICUS') {
+                DB::table('clinic_billing_lock')->lockForUpdate()->first();
+                if (DB::table('clinic_inbox')->where('wholesale_reference', $reference)->lockForUpdate()->exists()) {
+                    throw ValidationException::withMessages(['invoice_no' => 'This invoice number is already used for a clinic wholesale sale.']);
+                }
+            }
             $entityVatRegistered = app(EntityContext::class)->current()?->vatRegistered() ?? true;
             $vatExemptHeader = (bool) ($data['is_vat_exempt'] ?? false) || ! $entityVatRegistered;
             $seniorHeader = (bool) ($data['is_senior_pwd'] ?? false);
@@ -94,6 +101,11 @@ class InvoiceService
 
             $opticalOrderId = ! empty($data['optical_order_id']) ? (int) $data['optical_order_id'] : null;
             if ($opticalOrderId !== null) {
+                DB::table('clinic_billing_lock')->lockForUpdate()->first();
+                $review = DB::table('clinic_reviews')->where('order_id', $opticalOrderId)->first();
+                if ($review && ($review->status === 'hold' || empty($data['clinic_version']))) {
+                    throw ValidationException::withMessages(['job_slip_no' => 'Conversion pending or stale invoice. Reload the order.']);
+                }
                 $existingOrderInvoice = Invoice::query()
                     ->where('optical_order_id', $opticalOrderId)
                     ->where('status', '!=', 'void')
@@ -106,21 +118,17 @@ class InvoiceService
             }
 
             $totals = $this->summarizeComputedLines($computedLines);
+            if (isset($data['clinic_payable']) && round($data['clinic_payable'] * 100) != round($totals['total_amount'] * 100)) {
+                throw ValidationException::withMessages(['lines' => 'POS and invoice totals differ. Review discounts before posting.']);
+            }
 
             // Validate split payers (Patient share + Payer share(s) must equal Total due — PDF Section 3.4).
             $receivableShares = $this->resolveReceivableShares($data, (int) $data['partner_id'], $totals['total_amount']);
 
-            // Section 3.2: Regular discount above owner threshold requires approver (journals.approve) to confirm/post.
-            $exceededPct = $this->linesExceedDiscountThreshold($computedLines);
-            $canApproveDiscount = $exceededPct === null || (bool) User::query()->find($userId)?->can('journals.approve');
             $paidToday = round((float) ($data['amount_paid_today'] ?? 0), 2);
-            if ($exceededPct !== null && ! $canApproveDiscount && $paidToday > 0) {
-                $threshold = app(SystemSettings::class)->regularDiscountApprovalThresholdPct();
-                throw ValidationException::withMessages([
-                    'lines' => "Regular discount ({$exceededPct}%) exceeds the {$threshold}% owner approval limit. Save as draft for approval before recording release-day payment.",
-                ]);
+            if (isset($data['clinic_vat']) && round($totals['vat_amount'] * 100) != (int) $data['clinic_vat']) {
+                throw ValidationException::withMessages(['lines' => 'POS and invoice VAT disagree. Review line pricing.']);
             }
-
             $invoice = Invoice::query()->create([
                 'cost_center_id' => $data['cost_center_id'] ?? null,
                 'partner_id' => $data['partner_id'],
@@ -150,6 +158,9 @@ class InvoiceService
                 'created_by' => $userId,
             ]);
 
+            if (isset($data['clinic_revision'])) {
+                $invoice->forceFill(['clinic_revision' => $data['clinic_revision']])->save();
+            }
             foreach ($computedLines as $i => $line) {
                 $rawItemId = $line['inventory_item_id'] ?? null;
                 $opticalRef = filled($line['optical_item_ref'] ?? null)
@@ -162,6 +173,7 @@ class InvoiceService
                     'line_type' => $line['line_type'] ?? 'product',
                     'inventory_item_id' => ! empty($rawItemId) && is_numeric($rawItemId) ? (int) $rawItemId : null,
                     'optical_item_ref' => $opticalRef,
+                    'pricing_cents' => $line['pricing_cents'] ?? null,
                     'description' => $line['description'],
                     'quantity' => is_numeric($line['quantity'] ?? null) ? (float) $line['quantity'] : 1,
                     'unit_price' => is_numeric($line['unit_price'] ?? null) ? (float) $line['unit_price'] : 0,
@@ -194,8 +206,7 @@ class InvoiceService
             }
 
             // When post_immediately or amount_paid_today is provided, confirm and optionally record the release-day payment.
-            // If a Regular discount exceeds the approval threshold and the user lacks journals.approve, leave as draft.
-            if ($canApproveDiscount && (! empty($data['post_immediately']) || $paidToday > 0)) {
+            if (! empty($data['post_immediately']) || $paidToday > 0) {
                 $invoice = $this->confirm($invoice, $userId);
 
                 if ($paidToday > 0) {
@@ -249,20 +260,18 @@ class InvoiceService
 
         $invoice->loadMissing(['lines', 'receivables']);
 
-        // Section 3.2: Regular discounts above the owner's threshold require an approver (journals.approve) to confirm.
-        $exceededPct = $this->exceedsRegularDiscountThreshold($invoice);
-        if ($exceededPct !== null && ! User::query()->find($userId)?->can('journals.approve')) {
-            $threshold = app(SystemSettings::class)->regularDiscountApprovalThresholdPct();
-            throw ValidationException::withMessages([
-                'invoice' => "This invoice has a Regular discount ({$exceededPct}%) above the {$threshold}% limit and requires owner/approver confirmation.",
-            ]);
+        if ($invoice->clinic_revision) {
+            $o = app(OpticalSource::class)->ordersById([$invoice->optical_order_id])[0] ?? null;
+            if (! $o || ! empty($o['deleted_at']) || ($o['clinic_revision'] ?? null) != $invoice->clinic_revision || $o['accounting_entity_code'] !== app(EntityContext::class)->current()?->code || round($o['payable_total'] * 100) != round($invoice->total_amount * 100)) {
+                throw ValidationException::withMessages(['invoice' => 'The clinic order changed or is unavailable. Refresh before invoicing.']);
+            }
         }
 
         return DB::transaction(function () use ($invoice, $userId) {
             $invoice->loadMissing(['lines', 'receivables']);
             $ar = $this->account('1100');
-            $regularDiscountsAccount = $this->account('4100');
-            $seniorDiscountsAccount = Account::query()->where('code', '4110')->first() ?? $regularDiscountsAccount;
+            $regularDiscountsAccount = $this->account('4302');
+            $seniorDiscountsAccount = $this->account($invoice->lines->contains(fn ($line) => $line->discount_type === 'senior_pwd' && in_array(strtoupper((string) $line->discount_reason), ['PWD', 'VAT-EXEMPT POS DISCOUNT (PWD)'], true)) ? '4301' : '4300');
             $vatAccount = $this->account('2100');
             $journal = Journal::query()->where('code', 'SJ')->firstOrFail();
             $costCenterId = $invoice->cost_center_id;
@@ -332,11 +341,12 @@ class InvoiceService
             }
 
             foreach ($this->revenueSplit($invoice) as $code => $amount) {
+                $code = (string) $code;
                 $account = match ($code) {
                     '4000' => $invoice->pricing_type === 'wholesale'
                         ? (Account::query()->where('code', '4005')->first() ?? $this->account('4000'))
                         : $this->account('4000'),
-                    '4020' => Account::query()->where('code', '4020')->first() ?? $this->account('4000'),
+                    '4090' => Account::query()->where('code', '4090')->first() ?? $this->account('4000'),
                     default => $this->account($code),
                 };
 
@@ -345,8 +355,8 @@ class InvoiceService
                     'debit' => 0,
                     'credit' => $amount,
                     'memo' => match ($code) {
-                        '4010' => 'Service revenue '.$invoice->invoice_no,
-                        '4020' => 'Sales, VAT-exempt '.$invoice->invoice_no,
+                        '4190' => 'Service revenue '.$invoice->invoice_no,
+                        '4090' => 'Sales, VAT-exempt '.$invoice->invoice_no,
                         default => 'Sales '.$invoice->invoice_no,
                     },
                     'cost_center_id' => $costCenterId,
@@ -390,7 +400,11 @@ class InvoiceService
             $this->postCostOfSales($invoice, $userId);
 
             // Option 1 write-back: reflect confirmed Sales Invoice back into optical-new (order + SI + is_sold stock).
-            $this->opticalWriter->syncInvoice($invoice);
+            if ($invoice->clinic_revision) {
+                DB::afterCommit(fn () => $this->opticalWriter->syncInvoice($invoice->fresh()));
+            } else {
+                $this->opticalWriter->syncInvoice($invoice);
+            }
 
             return $invoice->fresh(['receivables.partner', 'lines']);
         });
@@ -475,7 +489,7 @@ class InvoiceService
                 'source_id' => $deposit->id,
             ], [
                 [
-                    'account_id' => $this->account('2300')->id,
+                    'account_id' => $this->account('2110')->id,
                     'debit' => $amount,
                     'credit' => 0,
                     'memo' => 'Customer deposit applied',
@@ -535,6 +549,35 @@ class InvoiceService
         $tagPrice = (float) ($line['unit_price'] ?? 0);
         $grossInclusive = round($qty * $tagPrice, 2);
         $discountType = $this->resolveLineDiscountType($line, $seniorHeader);
+
+        // The controller rebuilds these lines from the authenticated POS order.
+        if (isset($line['pos_exempt'])) {
+            $p = $line['pos_exempt'];
+            $base = $p['gross'] - $p['vat_removed'];
+            $discount = $p['category'] + $p['type'] + $p['doctor'];
+            if (! $p['exempt'] || $p['vat'] != 0 || round($grossInclusive * 100) != $p['gross']
+                || $base - $discount !== $p['payable'] || $p['payable'] < 0) {
+                throw ValidationException::withMessages(['lines' => 'Verify the VAT-exempt POS breakdown.']);
+            }
+            $statutory = $discountType === 'senior_pwd' ? $p['category'] : 0;
+            $additional = $discount - $statutory;
+            if ($discountType === 'senior_pwd') {
+                $minimum = (int) round($base / 5);
+                if (min($p['category'], $p['type'], $p['doctor']) < 0
+                    || ! (($statutory === $minimum && $additional === 0)
+                        || ($statutory === 0 && $additional >= $minimum))) {
+                    throw ValidationException::withMessages(['lines' => 'Recalculate the order in Optical to apply the better of the Senior/PWD discount and the promotion.']);
+                }
+            }
+
+            return [
+                'discount_type' => $discountType, 'vat_code' => 'vat_exempt',
+                'gross_sales' => $base / 100, 'net_discount' => $discount / 100,
+                'discount_amount' => $discount / 100, 'statutory_discount' => $statutory / 100,
+                'discount_rate' => $additional ? round(100 * $additional / max(1, $base - $statutory), 2) : null,
+                'net_sales' => $p['payable'] / 100, 'vat_amount' => 0.0, 'amount' => $p['payable'] / 100,
+            ];
+        }
 
         if ($discountType === 'no_charge') {
             return [
@@ -627,7 +670,9 @@ class InvoiceService
             }
 
             if ($line['discount_type'] === 'senior_pwd') {
-                $seniorDiscount += (float) $line['net_discount'];
+                $statutory = (float) ($line['statutory_discount'] ?? $line['net_discount']);
+                $seniorDiscount += $statutory;
+                $regularDiscount += (float) $line['net_discount'] - $statutory;
             } elseif ($line['discount_type'] === 'regular') {
                 $regularDiscount += (float) $line['net_discount'];
             }
@@ -735,8 +780,31 @@ class InvoiceService
         return $shares;
     }
 
+    private function category(InvoiceLine $line): ?int
+    {
+        if (! preg_match('/^opt:(frame|lens|solution|contact_lens|accessory):/', (string) $line->optical_item_ref, $match)) {
+            return null;
+        }
+
+        return WorkbookChart::category($match[1]);
+    }
+
+    private function salesCode(InvoiceLine $line, bool $wholesale): ?string
+    {
+        $category = $this->category($line);
+        if ($category !== null) {
+            return (string) ($wholesale ? 4020 + min($category, 2) : 4010 + $category);
+        }
+
+        return match ($line->line_type) {
+            'repair' => '4101', 'edging' => '4100', 'eye_exam' => '4200',
+            'service' => app(EntityContext::class)->current()?->code === 'JAM_OPTICUS' ? '4190' : '4202',
+            default => null,
+        };
+    }
+
     /**
-     * Gross revenue (subtotal) split between Sales Revenue (4000), Service Revenue (4010), and VAT-Exempt Sales (4020).
+     * Group gross sales by POS category with fallback accounts for uncategorized lines.
      *
      * @return array<string, float>
      */
@@ -745,16 +813,18 @@ class InvoiceService
         $hasLineGrossSales = $invoice->lines->sum(fn (InvoiceLine $l) => (float) $l->gross_sales) > 0;
 
         if ($hasLineGrossSales) {
-            $buckets = ['4000' => 0.0, '4010' => 0.0, '4020' => 0.0];
+            $buckets = ['4000' => 0.0, '4190' => 0.0, '4090' => 0.0];
             foreach ($invoice->lines as $line) {
                 $gross = round((float) $line->gross_sales, 2);
                 if ($gross <= 0) {
                     continue;
                 }
-                if ($line->vat_code === 'vat_exempt') {
-                    $buckets['4020'] = round($buckets['4020'] + $gross, 2);
+                if ($category = $this->salesCode($line, $invoice->pricing_type === 'wholesale')) {
+                    $buckets[$category] = round(($buckets[$category] ?? 0) + $gross, 2);
+                } elseif ($line->vat_code === 'vat_exempt') {
+                    $buckets['4090'] = round($buckets['4090'] + $gross, 2);
                 } elseif (in_array($line->line_type, self::SERVICE_LINE_TYPES, true)) {
-                    $buckets['4010'] = round($buckets['4010'] + $gross, 2);
+                    $buckets['4190'] = round($buckets['4190'] + $gross, 2);
                 } else {
                     $buckets['4000'] = round($buckets['4000'] + $gross, 2);
                 }
@@ -766,7 +836,7 @@ class InvoiceService
         // Legacy fallback when lines did not store gross_sales
         $subtotal = (float) $invoice->subtotal;
         if ($invoice->is_senior_pwd) {
-            return $subtotal > 0 ? ['4020' => round($subtotal, 2)] : [];
+            return $subtotal > 0 ? ['4090' => round($subtotal, 2)] : [];
         }
 
         $gross = (float) $invoice->lines->sum(fn (InvoiceLine $l) => (float) $l->quantity * (float) $l->unit_price);
@@ -778,69 +848,12 @@ class InvoiceService
 
         return array_filter([
             '4000' => round($subtotal - $serviceShare, 2),
-            '4010' => $serviceShare,
+            '4190' => $serviceShare,
         ], fn (float $amount) => $amount > 0);
     }
 
     /**
-     * Highest regular discount percentage exceeding the configured approval threshold, or null if within limit.
-     */
-    public function exceedsRegularDiscountThreshold(Invoice $invoice): ?float
-    {
-        $invoice->loadMissing('lines');
-        $threshold = app(SystemSettings::class)->regularDiscountApprovalThresholdPct();
-        $maxExceeded = null;
-
-        foreach ($invoice->lines as $line) {
-            if ($line->discount_type !== 'regular') {
-                continue;
-            }
-            $grossInclusive = round((float) $line->quantity * (float) $line->unit_price, 2);
-            if ($grossInclusive <= 0) {
-                continue;
-            }
-            $pct = $line->discount_rate !== null && (float) $line->discount_rate > 0
-                ? round((float) $line->discount_rate, 2)
-                : round(((float) $line->discount_amount / $grossInclusive) * 100, 2);
-
-            if ($pct > $threshold + 0.001) {
-                $maxExceeded = max($maxExceeded ?? 0.0, $pct);
-            }
-        }
-
-        return $maxExceeded;
-    }
-
-    /**
-     * @param  list<array<string, mixed>>  $computedLines
-     */
-    protected function linesExceedDiscountThreshold(array $computedLines): ?float
-    {
-        $threshold = app(SystemSettings::class)->regularDiscountApprovalThresholdPct();
-        $maxExceeded = null;
-
-        foreach ($computedLines as $line) {
-            if (($line['discount_type'] ?? 'none') !== 'regular') {
-                continue;
-            }
-            $grossInclusive = round((float) ($line['quantity'] ?? 1) * (float) ($line['unit_price'] ?? 0), 2);
-            if ($grossInclusive <= 0) {
-                continue;
-            }
-            $pct = ! empty($line['discount_rate']) && (float) $line['discount_rate'] > 0
-                ? round((float) $line['discount_rate'], 2)
-                : round(((float) ($line['discount_amount'] ?? 0) / $grossInclusive) * 100, 2);
-
-            if ($pct > $threshold + 0.001) {
-                $maxExceeded = max($maxExceeded ?? 0.0, $pct);
-            }
-        }
-
-        return $maxExceeded;
-    }
-
-    /**
-     * Post Cost of Goods Sold (Dr 5000, Cr 1200) for product lines that carry a unit cost.
+     * Post cost of goods sold by merchandise category for product lines that carry a unit cost.
      * Section 3.3: No-charge lines are recorded at zero; Accounting posts their cost via a manual journal entry.
      */
     protected function postCostOfSales(Invoice $invoice, int $userId): void
@@ -856,11 +869,10 @@ class InvoiceService
             return;
         }
 
-        $cogsAccount = Account::query()->where('code', '5000')->first();
-        $invAccount = Account::query()->where('code', '1200')->first();
+        $costs = [];
         $journal = Journal::query()->where('code', 'GJ')->first();
-        if (! $cogsAccount || ! $invAccount || ! $journal) {
-            return;
+        if (! $journal) {
+            throw ValidationException::withMessages(['invoice' => 'General journal required for inventory release.']);
         }
 
         $totalCost = 0.0;
@@ -871,11 +883,14 @@ class InvoiceService
                 continue;
             }
             $totalCost = round($totalCost + $lineCost, 2);
+            $category = $this->category($line) ?? -1;
+            $costs[$category] = round(($costs[$category] ?? 0) + $lineCost, 2);
 
             $movements[] = InventoryMovement::query()->create([
                 'inventory_item_id' => $line->inventory_item_id,
                 'movement_reference' => $invoice->bir_si_or_no ?: $invoice->invoice_no,
                 'movement_type' => 'sales_issue',
+                'stock_type' => $category >= 0 ? explode(':', $line->optical_item_ref)[1] : null,
                 'quantity' => -(float) $line->quantity,
                 'unit_cost' => (float) $line->unit_cost,
                 'total_cost' => $lineCost,
@@ -892,6 +907,13 @@ class InvoiceService
             return;
         }
 
+        $journalLines = [];
+        foreach ($costs as $category => $amount) {
+            $cogs = $category < 0 ? '5000' : (string) (5010 + $category);
+            $inventory = $category < 0 ? '1209' : (string) (1200 + $category);
+            $journalLines[] = ['account_id' => $this->account($cogs)->id, 'debit' => $amount, 'credit' => 0, 'memo' => 'Cost of goods sold', 'cost_center_id' => $invoice->cost_center_id];
+            $journalLines[] = ['account_id' => $this->account($inventory)->id, 'credit' => $amount, 'debit' => 0, 'memo' => 'Inventory released', 'cost_center_id' => $invoice->cost_center_id];
+        }
         $entry = $this->cash->journal([
             'journal_id' => $journal->id,
             'entry_date' => $invoice->invoice_date->toDateString(),
@@ -900,22 +922,7 @@ class InvoiceService
             'source_system' => 'billing',
             'source_type' => 'invoice_cogs',
             'source_id' => $invoice->id,
-        ], [
-            [
-                'account_id' => $cogsAccount->id,
-                'debit' => $totalCost,
-                'credit' => 0,
-                'memo' => 'Cost of goods sold',
-                'cost_center_id' => $invoice->cost_center_id,
-            ],
-            [
-                'account_id' => $invAccount->id,
-                'debit' => 0,
-                'credit' => $totalCost,
-                'memo' => 'Inventory released',
-                'cost_center_id' => $invoice->cost_center_id,
-            ],
-        ], $userId);
+        ], $journalLines, $userId);
 
         foreach ($movements as $movement) {
             $movement->update(['journal_entry_id' => $entry->id]);

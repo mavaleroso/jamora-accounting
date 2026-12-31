@@ -9,6 +9,7 @@ use App\Models\Bill;
 use App\Models\BillPayment;
 use App\Models\TaxCode;
 use App\Models\Vendor;
+use App\Services\Accounting\CashMovementService;
 use App\Services\Ap\BillService;
 use App\Support\EntityContext;
 use App\Support\WithholdingTax;
@@ -73,6 +74,8 @@ class BillsController extends Controller
 
     public function create(): Response
     {
+        $cashIds = app(CashMovementService::class)->cashAccountIds();
+
         return Inertia::render('ap/bills/form/page', [
             'vendors' => Vendor::query()->where('is_active', true)->orderBy('name')->get(['id', 'code', 'name']),
             'accounts' => Account::query()
@@ -81,9 +84,10 @@ class BillsController extends Controller
                 ->where('is_active', true)
                 ->orderBy('code')
                 ->get(['id', 'code', 'name', 'account_type_id'])
-                // Bills debit expenses, inventory or fixed assets — never cash, AR or revenue. 2200 is offered so a
+                // Bills debit expenses, inventory or fixed assets — never cash, AR or revenue. 2011 is offered so a
                 // bill for stock already received into inventory clears the goods-received-not-billed accrual.
-                ->filter(fn (Account $a) => (in_array($a->accountType?->classification, ['expense', 'asset'], true) && ! in_array($a->code, ['1000', '1010', '1020', '1030', '1100', '1300'], true)) || $a->code === '2200')
+                ->reject(fn (Account $a) => in_array($a->id, $cashIds, true))
+                ->filter(fn (Account $a) => (in_array($a->accountType?->classification, ['expense', 'asset'], true) && ! in_array($a->code, ['1002', '1010', '1021', '1020', '1100', '1310'], true)) || in_array($a->code, ['2010', '2011'], true))
                 ->values()
                 ->map(fn (Account $a) => ['id' => $a->id, 'code' => $a->code, 'name' => $a->name, 'classification' => $a->accountType?->classification]),
             'vatRate' => (float) config('accounting.vat_rate', 0.12),

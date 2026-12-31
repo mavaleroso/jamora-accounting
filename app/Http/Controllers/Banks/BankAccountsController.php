@@ -311,6 +311,7 @@ class BankAccountsController extends Controller
             ->withoutGlobalScope('entity')
             ->whereIn('entity_id', $companyIds)
             ->where('is_active', true)
+            ->where('code','!=','1015')
             ->where(fn ($q) => $q->where('code', 'like', '101%')->orWhere('code', 'like', '1010-%'))
             ->orderBy('code')
             ->get(['id', 'entity_id', 'code', 'name']);

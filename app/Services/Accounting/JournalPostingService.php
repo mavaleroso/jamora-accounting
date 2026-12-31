@@ -9,6 +9,7 @@ use App\Models\AccountPeriodBalance;
 use App\Models\Journal;
 use App\Models\JournalEntry;
 use App\Models\JournalEntryLine;
+use App\Models\Partner;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -138,6 +139,9 @@ class JournalPostingService
      */
     public function void(JournalEntry $entry, ?User $user = null, ?string $memo = null, ?string $date = null): JournalEntry
     {
+        if ($entry->source_type === 'clinic_transfer') {
+            throw new AccountingException('Reverse paired merchandise entries through the transfer ledger.');
+        }
         if ($entry->status !== 'posted') {
             throw new AccountingException('Only posted journal entries can be voided.');
         }
@@ -348,7 +352,7 @@ class JournalPostingService
                 'credit' => round((float) ($line['credit'] ?? 0), 2),
                 'memo' => $line['memo'] ?? null,
                 'cost_center_id' => $line['cost_center_id'] ?? null,
-                'partner_type' => $line['partner_type'] ?? (! empty($line['partner_id']) ? \App\Models\Partner::class : null),
+                'partner_type' => $line['partner_type'] ?? (! empty($line['partner_id']) ? Partner::class : null),
                 'partner_id' => $line['partner_id'] ?? null,
                 'tax_code_id' => $line['tax_code_id'] ?? null,
             ]);

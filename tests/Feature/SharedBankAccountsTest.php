@@ -62,7 +62,7 @@ test('four accounts are shared between JAM Opticus and A. Jamora Optical, one is
     expect(($this->ledger)('BANK1', $this->jam)->only(['entity_id', 'code']))->toBe(['entity_id' => $this->jam->id, 'code' => '1011'])
         ->and(($this->ledger)('BANK1', $this->aj)->only(['entity_id', 'code']))->toBe(['entity_id' => $this->aj->id, 'code' => '1011'])
         ->and(($this->ledger)('BANK2', $this->jam)->code)->toBe('1012')
-        ->and(($this->ledger)('BANK5', $this->al)->code)->toBe('1011');
+        ->and(($this->ledger)('BANK5', $this->al)->code)->toBe('1010');
 
     // Each company's screens offer the accounts it uses.
     $usable = fn (Entity $entity) => app(EntityContext::class)->runAs($entity, fn () => BankAccount::query()->orderBy('code')->pluck('code')->all());

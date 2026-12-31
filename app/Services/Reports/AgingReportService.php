@@ -31,6 +31,9 @@ class AgingReportService
         $asOfDate = Carbon::parse($asOf)->startOfDay();
         $documents = $type === 'ar' ? $this->invoices($asOf, $costCenterId) : $this->bills($asOf);
 
+        if (! $costCenterId) {
+            $documents = array_merge($documents, ClinicTradeBalances::documents($type, $asOf));
+        }
         $details = [];
         $summary = [];
         $totals = array_fill_keys([...self::BUCKETS, 'total'], 0.0);

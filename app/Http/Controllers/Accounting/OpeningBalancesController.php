@@ -18,6 +18,7 @@ use App\Services\Accounting\CashMovementService;
 use App\Services\Optical\OpticalStock;
 use App\Support\ChartOfAccounts;
 use App\Support\EntityContext;
+use App\Support\WorkbookChart;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,11 +34,13 @@ use Inertia\Response;
  *  - Cheques and post-dated cheques on hand: one line per cheque.
  *  - Card and GCash clearing: one line per uncredited batch.
  *  - Bank accounts: reconciled balance per account.
- *  - Inventory: comes from the inventory system (direct database read).
+ *  - Inventory: comes from the inventory system (authenticated API).
  *  - All other accounts: one balance per account.
  */
 class OpeningBalancesController extends Controller
 {
+    private const DETAILED = ['1015', '1022', '1021', '1020', '1100', '1200', '1201', '1202', '1203', '1204', '1209', '3300'];
+
     public const CUTOFF_DATE = '2026-12-31';
 
     public function __construct(
@@ -97,7 +100,7 @@ class OpeningBalancesController extends Controller
             'accounts' => Account::query()
                 ->where('is_postable', true)
                 ->where('is_active', true)
-                ->whereNotIn('code', ['1015', '1016', '1020', '1030', '1100', '1200', '3900'])
+                ->whereNotIn('code', self::DETAILED)
                 ->orderBy('code')
                 ->get(['id', 'code', 'name']),
             'openingReceivables' => $openingReceivables,
@@ -126,7 +129,7 @@ class OpeningBalancesController extends Controller
 
         DB::transaction(function () use ($data, $amount, $userId) {
             $ar = $this->account('1100');
-            $obe = $this->account('3900');
+            $obe = $this->account('3300');
             $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
 
             $invoice = Invoice::query()->create([
@@ -225,9 +228,9 @@ class OpeningBalancesController extends Controller
         $userId = (int) $request->user()->id;
 
         DB::transaction(function () use ($data, $amount, $userId) {
-            $holdingCode = $data['payment_method'] === 'pdc' ? '1016' : '1015';
+            $holdingCode = $data['payment_method'] === 'pdc' ? '1022' : '1015';
             $holdingAccount = $this->account($holdingCode);
-            $obe = $this->account('3900');
+            $obe = $this->account('3300');
             $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
             $receiptNo = 'OB-CHQ-'.$data['reference'];
 
@@ -284,9 +287,9 @@ class OpeningBalancesController extends Controller
         $userId = (int) $request->user()->id;
 
         DB::transaction(function () use ($data, $amount, $userId) {
-            $code = $data['clearing_type'] === 'card' ? '1020' : '1030';
+            $code = $data['clearing_type'] === 'card' ? '1021' : '1020';
             $clearingAccount = $this->account($code);
-            $obe = $this->account('3900');
+            $obe = $this->account('3300');
             $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
             $memo = 'Opening uncredited '.strtoupper($data['clearing_type'])." batch {$data['reference']} ({$data['batch_date']})";
 
@@ -320,9 +323,9 @@ class OpeningBalancesController extends Controller
 
         DB::transaction(function () use ($bank, $amount, $data, $userId) {
             $bankGl = ChartOfAccounts::ensureBankLedger($bank);
-            $obe = $this->account('3900');
+            $obe = $this->account('3300');
             $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
-            $memo = "Opening reconciled bank balance as of ".self::CUTOFF_DATE." — {$bank->name}";
+            $memo = 'Opening reconciled bank balance as of '.self::CUTOFF_DATE." — {$bank->name}";
 
             $entry = $this->cash->journal([
                 'journal_id' => $journal->id,
@@ -355,7 +358,7 @@ class OpeningBalancesController extends Controller
 
     /**
      * Section 7 & 8: Post the Opening Inventory balance as of Dec 31, 2026 directly from optical-new's live stock
-     * valuation into JAM Opticus's books (Dr 1200 Inventory / Cr 3900 Opening Balance Equity).
+     * valuation into JAM Opticus's books (Dr Inventory by category / Cr 3300 Opening Balance Equity).
      */
     public function storeInventoryBalance(Request $request, EntityContext $entityContext): RedirectResponse
     {
@@ -397,11 +400,21 @@ class OpeningBalancesController extends Controller
 
         $userId = (int) $request->user()->id;
 
-        DB::transaction(function () use ($amount, $itemCount, $userId) {
-            $invAccount = $this->account('1200');
-            $obe = $this->account('3900');
+        DB::transaction(function () use ($amount, $itemCount, $userId, $summary) {
+            $lines = [];
+            foreach (($summary['on_hand_value_by_type'] ?? []) ?: ['' => $amount] as $type => $value) {
+                if ($value <= 0) {
+                    continue;
+                }
+                $code = $type ? (string) (1200 + WorkbookChart::category($type)) : '1209';
+                $lines[] = ['account_id' => $this->account($code)->id, 'debit' => round($value, 2), 'credit' => 0, 'memo' => 'Opening inventory '.$type];
+            }
+            if (round(array_sum(array_column($lines, 'debit')), 2) !== $amount) {
+                throw ValidationException::withMessages(['inventory' => 'Opening category values do not match the POS total.']);
+            }
+            $obe = $this->account('3300');
             $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
-            $memo = "Opening inventory as of ".self::CUTOFF_DATE." from optical-new API ({$itemCount} items)";
+            $memo = 'Opening inventory as of '.self::CUTOFF_DATE." from optical-new API ({$itemCount} items)";
 
             $this->cash->journal([
                 'journal_id' => $journal->id,
@@ -411,12 +424,12 @@ class OpeningBalancesController extends Controller
                 'source_system' => 'opening_balance',
                 'source_type' => 'opening_inventory',
             ], [
-                ['account_id' => $invAccount->id, 'debit' => $amount, 'credit' => 0, 'memo' => $memo],
+                ...$lines,
                 ['account_id' => $obe->id, 'debit' => 0, 'credit' => $amount, 'memo' => 'Opening balance equity'],
             ], $userId);
         });
 
-        return back()->with('status', 'Opening inventory of ₱'.number_format($amount, 2)." ({$itemCount} items) posted to Inventory (1200).");
+        return back()->with('status', 'Opening inventory of ₱'.number_format($amount, 2)." ({$itemCount} items) posted to inventory.");
     }
 
     public function storeAccountBalance(Request $request): RedirectResponse
@@ -433,11 +446,14 @@ class OpeningBalancesController extends Controller
         $userId = (int) $request->user()->id;
         $account = Account::query()->findOrFail((int) $data['account_id']);
 
+        if (in_array($account->code, self::DETAILED, true) || BankAccount::where('gl_account_id', $account->id)->exists() || DB::table('bank_account_entity')->where('gl_account_id', $account->id)->exists()) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['account_id' => 'Use the dedicated opening balance form for this account.']);
+        }
         DB::transaction(function () use ($account, $data, $amount, $userId) {
-            $obe = $this->account('3900');
+            $obe = $this->account('3300');
             $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
             $isDebit = $data['side'] === 'debit';
-            $memo = trim(($data['memo'] ?? '') ?: "Opening balance as of ".self::CUTOFF_DATE." — {$account->code} {$account->name}");
+            $memo = trim(($data['memo'] ?? '') ?: 'Opening balance as of '.self::CUTOFF_DATE." — {$account->code} {$account->name}");
 
             $this->cash->journal([
                 'journal_id' => $journal->id,

@@ -34,6 +34,9 @@ class OpticalRouter
      */
     public function collectorFor(array $order): Entity
     {
+        if (($order['ownership_version'] ?? 1) == 2) {
+            return $this->entity($order['accounting_entity_code']);
+        }
         if (! empty($order['is_wholesale_order'])) {
             return $this->entity((string) config('optical.wholesale_entity', 'JAM_OPTICUS'));
         }

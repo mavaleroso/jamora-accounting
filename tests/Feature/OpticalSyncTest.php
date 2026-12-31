@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Billing\InvoicesController;
 use App\Models\Account;
 use App\Models\CustomerDeposit;
 use App\Models\Entity;
@@ -12,6 +13,7 @@ use App\Models\SyncDocument;
 use App\Models\SyncRun;
 use App\Models\User;
 use App\Models\Vendor;
+use App\Services\Billing\InvoiceService;
 use App\Services\Optical\OpticalDocuments;
 use App\Services\Optical\OpticalLedger;
 use App\Services\Optical\OpticalSource;
@@ -22,6 +24,7 @@ use Database\Seeders\AccountingSetupSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
 use Tests\Support\FakeOpticalSource;
 
@@ -115,6 +118,53 @@ function entityId(string $code): int
     return Entity::where('code', $code)->value('id');
 }
 
+test('exempt POS discounts match invoice preview and sync', function (string $code, int $category, int $type, int $doctor, int $payable) {
+    $pricing = compact('category', 'type', 'payable') + [
+        'gross' => 112000, 'vat_removed' => 12000, 'doctor' => $doctor, 'net_sales' => $payable, 'exempt' => true, 'vat' => 0,
+    ];
+    $order = opticalOrder(['pricing_version' => 2, 'category' => $code, 'category_vat_exempt' => true,
+        'completed_at' => now()->toIso8601String(), 'payable_total' => number_format($payable / 100, 2, '.', '')]);
+    $order['items'] = [array_merge($order['items'][0], [
+        'gross_amount' => '1120.00', 'amount' => ($payable + $doctor) / 100, 'pricing_cents' => $pricing,
+    ])];
+    $controller = app(InvoicesController::class);
+    $prefill = (new ReflectionMethod($controller, 'buildPrefillFromOpticalOrder'))->invoke($controller, $order, collect());
+    $service = app(InvoiceService::class);
+    $summary = $service->summarizeComputedLines([$service->computeLine($prefill['lines'][0])]);
+    $this->api['orders'] = [$order];
+    expect(($this->sync)()->status)->toBe('completed');
+    $invoice = Invoice::withoutGlobalScope('entity')->sole();
+    expect($invoice->lines->sole()->pricing_cents)->toEqual($pricing);
+    $senior = $code === 'OTHER' ? 0 : $category;
+    foreach (['total_amount' => $payable, 'vat_amount' => 0, 'senior_pwd_discount_total' => $senior,
+        'regular_discount_total' => 100000 - $payable - $senior] as $key => $cents) {
+        expect($summary[$key])->toEqual($cents / 100)->and((float) $invoice->$key)->toEqual($cents / 100);
+    }
+})->with([['SS', 20000, 0, 0, 80000], ['PWD', 0, 15000, 10000, 75000], ['OTHER', 15000, 8500, 10000, 66500]]);
+
+test('new invoices reject stacked or inferior exempt POS discounts', function (int $category, int $doctor) {
+    $line = [
+        'quantity' => 1, 'unit_price' => 1120, 'discount_type' => 'senior_pwd',
+        'pos_exempt' => [
+            'gross' => 112000, 'vat_removed' => 12000, 'exempt' => true, 'vat' => 0,
+            'category' => $category, 'type' => 0, 'doctor' => $doctor, 'payable' => 100000 - $category - $doctor,
+        ],
+    ];
+    app(InvoiceService::class)->computeLine($line);
+})->with([[20000, 5000], [0, 15000]])->throws(ValidationException::class, 'Recalculate the order');
+
+test('independent POS pricing preserves exact line shares and embedded VAT', function () {
+    $order = opticalOrder(['pricing_version' => 2, 'completed_at' => now()->toIso8601String(), 'payable_total' => '4499.99']);
+    foreach ([[249999, 26786], [150000, 16071], [50000, 5357]] as $i => [$payable, $vat]) {
+        $order['items'][$i]['pricing_cents'] = compact('payable', 'vat');
+    }
+    $this->api['orders'] = [$order];
+    expect(($this->sync)()->status)->toBe('completed');
+    $invoice = Invoice::withoutGlobalScope('entity')->where('entity_id', entityId('JAM_OPTICUS'))->sole();
+    expect((float) $invoice->total_amount)->toBe(3999.99)
+        ->and((float) $invoice->vat_amount)->toBe(428.57);
+});
+
 test('a payment on an open order is booked as the clinic\'s customer deposit', function () {
     $order = opticalOrder();
     $this->api['orders'] = [$order];
@@ -127,8 +177,8 @@ test('a payment on an open order is booked as the clinic\'s customer deposit', f
     expect($deposit->entity_id)->toBe(entityId('A_JAMORA'))
         ->and((float) $deposit->amount)->toBe(4500.0)
         ->and($deposit->status)->toBe('open')
-        ->and(ledgerBalance('A_JAMORA', '1000'))->toBe(4500.0)
-        ->and(ledgerBalance('A_JAMORA', '2300'))->toBe(-4500.0)
+        ->and(ledgerBalance('A_JAMORA', '1002'))->toBe(4500.0)
+        ->and(ledgerBalance('A_JAMORA', '2110'))->toBe(-4500.0)
         ->and(Invoice::withoutGlobalScope('entity')->count())->toBe(0);
 });
 
@@ -154,20 +204,21 @@ test('completing an order splits it between JAM Opticus and the clinic and settl
         ->and($clinicInvoice->status)->toBe('paid');
 
     // JAM Opticus: revenue, VAT, cost at decoded cost, and a receivable from the clinic that took the cash.
-    expect(ledgerBalance('JAM_OPTICUS', '4000'))->toBe(-3571.43)
+    expect(ledgerBalance('JAM_OPTICUS', '4010') + ledgerBalance('JAM_OPTICUS', '4011'))->toBe(-3571.43)
         ->and(ledgerBalance('JAM_OPTICUS', '2100'))->toBe(-428.57)
-        ->and(ledgerBalance('JAM_OPTICUS', '5000'))->toBe(600.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(-600.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '1400'))->toBe(4000.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '5010') + ledgerBalance('JAM_OPTICUS', '5011'))->toBe(600.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(-450.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '1201'))->toBe(-150.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '1120'))->toBe(4000.0)
         ->and(ledgerBalance('JAM_OPTICUS', '1100'))->toBe(0.0);
 
     // The clinic: its own service revenue, the deposit used up, and what it owes JAM Opticus.
-    expect(ledgerBalance('A_JAMORA', '4010'))->toBe(-446.43)
+    expect(ledgerBalance('A_JAMORA', '4200'))->toBe(-446.43)
         ->and(ledgerBalance('A_JAMORA', '2100'))->toBe(-53.57)
-        ->and(ledgerBalance('A_JAMORA', '2300'))->toBe(0.0)
-        ->and(ledgerBalance('A_JAMORA', '2600'))->toBe(-4000.0)
+        ->and(ledgerBalance('A_JAMORA', '2110'))->toBe(0.0)
+        ->and(ledgerBalance('A_JAMORA', '2230'))->toBe(-4000.0)
         ->and(ledgerBalance('A_JAMORA', '1100'))->toBe(0.0)
-        ->and(ledgerBalance('A_JAMORA', '1000'))->toBe(4500.0)
+        ->and(ledgerBalance('A_JAMORA', '1002'))->toBe(4500.0)
         ->and(CustomerDeposit::withoutGlobalScope('entity')->sole()->status)->toBe('applied');
 
     expect(InventoryMovement::withoutGlobalScope('entity')->where('movement_type', 'sales_issue')->count())->toBe(2);
@@ -190,11 +241,11 @@ test('re-opening a completed order reverses the sale and frees the deposit', fun
 
     expect($run->failed)->toBe(0)
         ->and(Invoice::withoutGlobalScope('entity')->pluck('status')->unique()->all())->toBe(['void'])
-        ->and(ledgerBalance('JAM_OPTICUS', '4000'))->toBe(0.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '5000'))->toBe(0.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '1400'))->toBe(0.0)
-        ->and(ledgerBalance('A_JAMORA', '2600'))->toBe(0.0)
-        ->and(ledgerBalance('A_JAMORA', '2300'))->toBe(-4500.0);
+        ->and(ledgerBalance('JAM_OPTICUS', '4010') + ledgerBalance('JAM_OPTICUS', '4011'))->toBe(0.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '5010') + ledgerBalance('JAM_OPTICUS', '5011'))->toBe(0.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '1120'))->toBe(0.0)
+        ->and(ledgerBalance('A_JAMORA', '2230'))->toBe(0.0)
+        ->and(ledgerBalance('A_JAMORA', '2110'))->toBe(-4500.0);
 
     $deposit = CustomerDeposit::withoutGlobalScope('entity')->sole();
     expect($deposit->status)->toBe('open')->and((float) $deposit->applied_amount)->toBe(0.0);
@@ -203,7 +254,7 @@ test('re-opening a completed order reverses the sale and frees the deposit', fun
     $this->api['orders'] = [$completed];
     ($this->sync)();
     expect(Invoice::withoutGlobalScope('entity')->where('status', 'paid')->count())->toBe(2)
-        ->and(ledgerBalance('JAM_OPTICUS', '4000'))->toBe(-3571.43);
+        ->and(ledgerBalance('JAM_OPTICUS', '4010') + ledgerBalance('JAM_OPTICUS', '4011'))->toBe(-3571.43);
 });
 
 test('the doctor\'s discount is booked once, as a sales discount, on legacy order totals', function () {
@@ -225,11 +276,11 @@ test('the doctor\'s discount is booked once, as a sales discount, on legacy orde
     expect($invoice->entity_id)->toBe(entityId('JAM_OPTICUS'))
         ->and((float) $invoice->total_amount)->toBe(2500.0)
         ->and((float) $invoice->discount_amount)->toBe(500.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '4100'))->toBe(500.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '4302'))->toBe(500.0)
         ->and(ledgerBalance('JAM_OPTICUS', '1100'))->toBe(0.0)
         // AL Jamora collected the 2,500 and owes it to JAM Opticus.
-        ->and(ledgerBalance('AL_JAMORA', '1000'))->toBe(2500.0)
-        ->and(ledgerBalance('AL_JAMORA', '2600'))->toBe(-2500.0);
+        ->and(ledgerBalance('AL_JAMORA', '1002'))->toBe(2500.0)
+        ->and(ledgerBalance('AL_JAMORA', '2230'))->toBe(-2500.0);
 });
 
 test('senior citizen sales are VAT-exempt with the discount in its own account', function () {
@@ -249,11 +300,11 @@ test('senior citizen sales are VAT-exempt with the discount in its own account',
     expect($invoice->entity_id)->toBe(entityId('A_JAMORA'))
         ->and($invoice->is_senior_pwd)->toBeTrue()
         ->and((float) $invoice->vat_amount)->toBe(0.0)
-        ->and(ledgerBalance('A_JAMORA', '4110'))->toBe(200.0)
-        ->and(ledgerBalance('A_JAMORA', '4010'))->toBe(-1000.0)
+        ->and(ledgerBalance('A_JAMORA', '4300'))->toBe(200.0)
+        ->and(ledgerBalance('A_JAMORA', '4200'))->toBe(-1000.0)
         ->and(ledgerBalance('A_JAMORA', '2100'))->toBe(0.0)
         // GCash lands in the e-wallet clearing account.
-        ->and(ledgerBalance('A_JAMORA', '1030'))->toBe(800.0);
+        ->and(ledgerBalance('A_JAMORA', '1020'))->toBe(800.0);
 });
 
 test('a non-VAT entity books no output VAT', function () {
@@ -263,7 +314,7 @@ test('a non-VAT entity books no output VAT', function () {
     $this->api['orders'] = [$order];
     ($this->sync)();
 
-    expect(ledgerBalance('A_JAMORA', '4010'))->toBe(-500.0)
+    expect(ledgerBalance('A_JAMORA', '4200'))->toBe(-500.0)
         ->and(ledgerBalance('A_JAMORA', '2100'))->toBe(0.0)
         ->and(ledgerBalance('JAM_OPTICUS', '2100'))->toBe(-428.57);
 });
@@ -284,10 +335,10 @@ test('wholesale orders belong to JAM Opticus with wholesale revenue', function (
     expect($invoice->entity_id)->toBe(entityId('JAM_OPTICUS'))
         ->and($invoice->pricing_type)->toBe('wholesale')
         ->and($invoice->partner->code)->toBe('OPT-C3')
-        ->and(ledgerBalance('JAM_OPTICUS', '4005'))->toBe(-2000.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '1020'))->toBe(2240.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '2300'))->toBe(0.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '1400'))->toBe(0.0);
+        ->and(ledgerBalance('JAM_OPTICUS', '4021'))->toBe(-2000.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '1021'))->toBe(2240.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '2110'))->toBe(0.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '1120'))->toBe(0.0);
 });
 
 test('a changed payment reverses and rebooks the sale that used it', function () {
@@ -301,11 +352,11 @@ test('a changed payment reverses and rebooks the sale that used it', function ()
     $run = ($this->sync)();
 
     expect($run->failed)->toBe(0)
-        ->and(ledgerBalance('A_JAMORA', '1000'))->toBe(0.0)
-        ->and(ledgerBalance('A_JAMORA', '1020'))->toBe(4500.0)
-        ->and(ledgerBalance('A_JAMORA', '2300'))->toBe(0.0)
-        ->and(ledgerBalance('A_JAMORA', '2600'))->toBe(-4000.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '4000'))->toBe(-3571.43)
+        ->and(ledgerBalance('A_JAMORA', '1002'))->toBe(0.0)
+        ->and(ledgerBalance('A_JAMORA', '1021'))->toBe(4500.0)
+        ->and(ledgerBalance('A_JAMORA', '2110'))->toBe(0.0)
+        ->and(ledgerBalance('A_JAMORA', '2230'))->toBe(-4000.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '4010') + ledgerBalance('JAM_OPTICUS', '4011'))->toBe(-3571.43)
         ->and(Invoice::withoutGlobalScope('entity')->where('status', 'paid')->count())->toBe(2)
         ->and(CustomerDeposit::withoutGlobalScope('entity')->where('status', 'applied')->count())->toBe(1);
 });
@@ -315,15 +366,15 @@ test('supplier deliveries are received into inventory against GRNI and rebooked 
     $this->api['inventory/receipts'] = [$receipt];
     ($this->sync)();
 
-    expect(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(300.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '2210'))->toBe(-300.0)
+    expect(ledgerBalance('JAM_OPTICUS', '1201'))->toBe(300.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '2011'))->toBe(-300.0)
         ->and(Vendor::withoutGlobalScope('entity')->where('code', 'OPT-S4')->exists())->toBeTrue();
 
-    $this->api['inventory/receipts'] = [[...$receipt, 'item_count' => 3, 'total_cost' => '450.00']];
+    $this->api['inventory/receipts'] = [[...$receipt, 'item_count' => 3, 'total_cost' => '450.00', 'by_type' => ['lens' => ['cost' => 450, 'count' => 3]]]];
     ($this->sync)();
 
-    expect(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(450.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '2210'))->toBe(-450.0);
+    expect(ledgerBalance('JAM_OPTICUS', '1201'))->toBe(450.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '2011'))->toBe(-450.0);
 });
 
 test('defective stock is written off and flagged for review; order sales are left to the sale', function () {
@@ -333,8 +384,8 @@ test('defective stock is written off and flagged for review; order sales are lef
     ];
     ($this->sync)();
 
-    expect(ledgerBalance('JAM_OPTICUS', '5010'))->toBe(450.0)
-        ->and(ledgerBalance('JAM_OPTICUS', '5000'))->toBe(0.0)
+    expect(ledgerBalance('JAM_OPTICUS', '5040'))->toBe(450.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '5010') + ledgerBalance('JAM_OPTICUS', '5011'))->toBe(0.0)
         ->and(SyncDocument::withoutGlobalScope('entity')->where('source_type', 'stock_movement')->sole()->status)->toBe('review');
 });
 
@@ -354,8 +405,8 @@ test('go-live: earlier sales are skipped and deposits on still-open orders are c
     $deposit = CustomerDeposit::withoutGlobalScope('entity')->sole();
     expect($deposit->external_order_id)->toBe('701')
         ->and($deposit->deposit_date->toDateString())->toBe($this->today)
-        ->and(ledgerBalance('A_JAMORA', '3900'))->toBe(1000.0)
-        ->and(ledgerBalance('A_JAMORA', '1000'))->toBe(0.0)
+        ->and(ledgerBalance('A_JAMORA', '3300'))->toBe(1000.0)
+        ->and(ledgerBalance('A_JAMORA', '1002'))->toBe(0.0)
         ->and(Invoice::withoutGlobalScope('entity')->count())->toBe(0);
 });
 
@@ -420,7 +471,7 @@ test('delivered items costed above their selling price are left out of inventory
     ($this->sync)();
 
     $doc = SyncDocument::withoutGlobalScope('entity')->where('source_type', 'stock_receipt')->sole();
-    expect(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(300.0)
+    expect(ledgerBalance('JAM_OPTICUS', '1201'))->toBe(300.0)
         ->and($doc->status)->toBe('review')
         ->and($doc->error)->toContain('1 of 2 items cost more than their selling price');
 });
@@ -432,7 +483,7 @@ test('a write-off costed above its selling price books nothing and goes to revie
     ($this->sync)();
 
     $doc = SyncDocument::withoutGlobalScope('entity')->where('source_type', 'stock_movement')->sole();
-    expect(ledgerBalance('JAM_OPTICUS', '5010'))->toBe(0.0)
+    expect(ledgerBalance('JAM_OPTICUS', '5040'))->toBe(0.0)
         ->and($doc->status)->toBe('review')
         ->and($doc->error)->toContain('above its selling price');
 });
@@ -443,7 +494,7 @@ test('stock dated in the future is held for review, not booked', function () {
     ($this->sync)();
 
     $doc = SyncDocument::withoutGlobalScope('entity')->where('source_type', 'stock_receipt')->sole();
-    expect(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(0.0)
+    expect(ledgerBalance('JAM_OPTICUS', '1209'))->toBe(0.0)
         ->and($doc->status)->toBe('review')
         ->and($doc->error)->toContain('a date still to come');
 });
@@ -457,7 +508,7 @@ test('a sold item costed above its selling price gets no cost of goods sold and 
     ($this->sync)();
 
     $doc = SyncDocument::withoutGlobalScope('entity')->where('source_type', 'sale')->sole();
-    expect(ledgerBalance('JAM_OPTICUS', '5000'))->toBe(150.0)
+    expect(ledgerBalance('JAM_OPTICUS', '5010') + ledgerBalance('JAM_OPTICUS', '5011'))->toBe(150.0)
         ->and($doc->status)->toBe('review')
         ->and($doc->error)->toContain('is above its selling price');
 });
@@ -524,7 +575,7 @@ test('the books follow the POS on their own: quietly, paced, and standing aside 
         ->and($run->triggered_by)->toBeNull()
         ->and($slow())->toBeNull()
         ->and($streams())->toBe(OpticalSyncService::QUICK_STREAMS)
-        ->and(ledgerBalance('A_JAMORA', '2300'))->toBe(-4500.0);
+        ->and(ledgerBalance('A_JAMORA', '2110'))->toBe(-4500.0);
 
     $this->api->reads = [];
     $this->travel(3)->minutes();
@@ -572,7 +623,7 @@ test('opening a page books payments and orders before the page is built, and sta
 
     // The delivery was booked once the page had been sent.
     expect(CustomerDeposit::withoutGlobalScope('entity')->sole()->entity_id)->toBe($clinic->id)
-        ->and(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(300.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '1209'))->toBe(300.0)
         ->and(array_column($this->api->reads, 0))->toBe([...OpticalSyncService::QUICK_STREAMS, ...OpticalSyncService::SLOW_STREAMS]);
 
     // Switched off: pages check nothing.
@@ -633,16 +684,16 @@ test('stock booked before go-live is reversed on its own date and closed', funct
     $earlier = $this->today;
     $this->api['inventory/receipts'] = [['key' => 'dr-500', 'supplier' => 'Lens Supplier', 'supplier_id' => null, 'delivery_receipt' => 'DR-500', 'received_at' => $earlier.' 00:00:00', 'item_count' => 1, 'uncosted_count' => 0, 'total_cost' => '300.00', 'by_type' => [], 'updated_at' => now()->toDateTimeString()]];
     ($this->sync)();
-    expect(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(300.0);
+    expect(ledgerBalance('JAM_OPTICUS', '1209'))->toBe(300.0);
 
     config(['optical.start_date' => now('Asia/Manila')->addDay()->toDateString()]);
     $this->artisan('accounting:optical-clear-before-go-live')->assertSuccessful(); // dry run
-    expect(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(300.0);
+    expect(ledgerBalance('JAM_OPTICUS', '1209'))->toBe(300.0);
 
     $this->artisan('accounting:optical-clear-before-go-live', ['--force' => true])->assertSuccessful();
 
     $reversal = JournalEntry::withoutGlobalScope('entity')->whereNotNull('void_of_entry_id')->sole();
-    expect(ledgerBalance('JAM_OPTICUS', '1200'))->toBe(0.0)
+    expect(ledgerBalance('JAM_OPTICUS', '1209'))->toBe(0.0)
         ->and($reversal->entry_date->toDateString())->toBe($earlier)
         ->and(SyncDocument::withoutGlobalScope('entity')->where('source_type', 'stock_receipt')->sole()->status)->toBe('skipped');
 });
@@ -675,7 +726,7 @@ test('each entity\'s own SI number and the optical POS\'s billed-by setting deci
         ->and($clinic->bir_si_or_no)->toBe('AJO-0042')
         ->and((float) $clinic->total_amount)->toBe(500.0)
         // The fitting is JAM Opticus's service revenue.
-        ->and(ledgerBalance('JAM_OPTICUS', '4010'))->toBe(-1339.29);
+        ->and(ledgerBalance('JAM_OPTICUS', '4190'))->toBe(-1339.29);
 });
 
 test('the optical POS decides which discounts make a sale VAT-exempt', function () {
@@ -691,8 +742,8 @@ test('the optical POS decides which discounts make a sale VAT-exempt', function 
         ->and((float) $invoices[601]->vat_amount)->toBe(0.0)
         ->and($invoices[602]->is_vat_exempt)->toBeFalse()
         ->and((float) $invoices[602]->vat_amount)->toBe(85.71)
-        ->and(ledgerBalance('A_JAMORA', '4110'))->toBe(200.0)
-        ->and(ledgerBalance('A_JAMORA', '4100'))->toBe(200.0);
+        ->and(ledgerBalance('A_JAMORA', '4300'))->toBe(200.0)
+        ->and(ledgerBalance('A_JAMORA', '4302'))->toBe(200.0);
 });
 
 test('orders booked before the optical POS sent its new settings are not booked again', function () {
@@ -713,9 +764,9 @@ test('orders booked before the optical POS sent its new settings are not booked 
 
 test('a service can post to its own revenue account', function () {
     $clinic = entityId('A_JAMORA');
-    $revenue = Account::withoutGlobalScope('entity')->where('entity_id', $clinic)->where('code', '4010')->firstOrFail();
+    $revenue = Account::withoutGlobalScope('entity')->where('entity_id', $clinic)->where('code', '4190')->firstOrFail();
     $exams = Account::withoutGlobalScope('entity')->create([
-        'entity_id' => $clinic, 'code' => '4011', 'name' => 'Eye Exam Fees', 'account_type_id' => $revenue->account_type_id, 'is_postable' => true, 'is_active' => true,
+        'entity_id' => $clinic, 'code' => '4299', 'name' => 'Eye Exam Fees', 'account_type_id' => $revenue->account_type_id, 'is_postable' => true, 'is_active' => true,
     ]);
     $general = PostingRule::withoutGlobalScope('entity')->where('entity_id', $clinic)->where('event', 'sale_service')->firstOrFail();
     PostingRule::withoutGlobalScope('entity')->create([
@@ -726,8 +777,8 @@ test('a service can post to its own revenue account', function () {
     $this->api['orders'] = [opticalOrder(['completed_at' => now()->toIso8601String()])];
     ($this->sync)();
 
-    expect(ledgerBalance('A_JAMORA', '4011'))->toBe(-446.43)
-        ->and(ledgerBalance('A_JAMORA', '4010'))->toBe(0.0);
+    expect(ledgerBalance('A_JAMORA', '4299'))->toBe(-446.43)
+        ->and(ledgerBalance('A_JAMORA', '4200'))->toBe(0.0);
 });
 
 test('stock tagged sold without an order is listed for review, not booked, and an earlier booking is reversed on its own date', function () {
@@ -772,7 +823,7 @@ test('with approval on, synced entries wait for the owner and reach the ledger o
 
     expect(JournalEntry::withoutGlobalScope('entity')->where('status', 'pending')->count())->toBeGreaterThan(0)
         ->and(JournalEntry::withoutGlobalScope('entity')->where('status', 'posted')->count())->toBe(0)
-        ->and(ledgerBalance('JAM_OPTICUS', '4000'))->toBe(0.0)
+        ->and(ledgerBalance('JAM_OPTICUS', '4010') + ledgerBalance('JAM_OPTICUS', '4011'))->toBe(0.0)
         // The documents themselves are recorded right away.
         ->and(Invoice::withoutGlobalScope('entity')->count())->toBe(2);
 
@@ -793,8 +844,8 @@ test('the posting-rules screen gives a service its own revenue account and stays
         ['id' => 5, 'name' => 'Comprehensive Eye check-up', 'billed_by' => 'branch', 'is_active' => true],
         ['id' => 7, 'name' => 'Repair', 'billed_by' => 'jam_opticus', 'is_active' => true],
     ];
-    $revenue = Account::withoutGlobalScope('entity')->where('entity_id', $clinic->id)->where('code', '4010')->firstOrFail();
-    $exams = Account::withoutGlobalScope('entity')->create(['entity_id' => $clinic->id, 'code' => '4011', 'name' => 'Eye Exam Fees', 'account_type_id' => $revenue->account_type_id, 'is_postable' => true, 'is_active' => true]);
+    $revenue = Account::withoutGlobalScope('entity')->where('entity_id', $clinic->id)->where('code', '4190')->firstOrFail();
+    $exams = Account::withoutGlobalScope('entity')->create(['entity_id' => $clinic->id, 'code' => '4299', 'name' => 'Eye Exam Fees', 'account_type_id' => $revenue->account_type_id, 'is_postable' => true, 'is_active' => true]);
 
     $as()->get('/integration/optical/rules')->assertOk()
         ->assertInertia(fn ($p) => $p->component('integration/optical/rules/page')
@@ -808,7 +859,7 @@ test('the posting-rules screen gives a service its own revenue account and stays
     expect($rule->entity_id)->toBe($clinic->id)->and($rule->credit_account_id)->toBe($exams->id);
 
     // Not a revenue account, or another company's rule: refused.
-    $as()->post('/integration/optical/rules/services', ['optical_service_id' => 7, 'service_name' => 'Repair', 'credit_account_id' => Account::withoutGlobalScope('entity')->where('entity_id', $clinic->id)->where('code', '1000')->value('id')])
+    $as()->post('/integration/optical/rules/services', ['optical_service_id' => 7, 'service_name' => 'Repair', 'credit_account_id' => Account::withoutGlobalScope('entity')->where('entity_id', $clinic->id)->where('code', '1002')->value('id')])
         ->assertSessionHasErrors('credit_account_id');
     $jamRule = PostingRule::withoutGlobalScope('entity')->where('entity_id', entityId('JAM_OPTICUS'))->where('event', 'cogs')->firstOrFail();
     $as()->put("/integration/optical/rules/{$jamRule->id}", ['debit_account_id' => $exams->id, 'credit_account_id' => $exams->id, 'is_active' => false])->assertNotFound();

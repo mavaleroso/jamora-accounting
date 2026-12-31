@@ -1,3 +1,4 @@
+import { PriceBreakdown, priceBreakdown, type PricedLine } from '../price-breakdown';
 import { ConfirmDialog, useConfirm } from '@/components/confirm-dialog';
 import { daysPastDue, formatAmount, formatDate, paymentMethodLabels, todayIso } from '@/components/finance/format';
 import { PageBody, PageHeader } from '@/components/finance/page-header';
@@ -23,7 +24,7 @@ import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { BanknoteIcon, CheckCircle2Icon, PiggyBankIcon, Trash2Icon } from 'lucide-react';
 import { useState } from 'react';
 
-type Line = {
+type Line = PricedLine & {
     id: number;
     line_no: number;
     line_type: string;
@@ -100,6 +101,7 @@ const lineTypeLabel: Record<string, string> = { product: 'Product', service: 'Se
 const discountTypeLabel: Record<string, string> = { none: 'None', regular: 'Regular', senior_pwd: 'Senior/PWD', no_charge: 'No charge' };
 
 export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, paymentMethods }: Props) {
+    const amounts = priceBreakdown(invoice.lines);
     const { auth } = usePage<{ auth: Auth }>().props;
     const canManage = hasPermission(auth, 'billing.manage');
     const canCollect = hasPermission(auth, 'billing.collect');
@@ -250,7 +252,9 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                                             <TableCell className="align-top text-xs">
                                                 <div className="flex flex-wrap gap-1">
                                                     <Badge variant="outline" className="text-[10px]">
-                                                        {discountTypeLabel[l.discount_type || 'none'] ?? l.discount_type}
+                                                        {l.discount_type === 'senior_pwd' && l.pricing_cents?.category === 0
+                                                            ? 'Promotion (VAT-exempt)'
+                                                            : discountTypeLabel[l.discount_type || 'none'] ?? l.discount_type}
                                                     </Badge>
                                                     <Badge variant="secondary" className="text-[10px]">
                                                         {l.vat_code === 'vat_exempt' ? 'VAT-exempt' : 'VATable'}
@@ -376,6 +380,7 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                                 <CardTitle className="text-base">Totals</CardTitle>
                             </CardHeader>
                             <CardContent className="flex flex-col gap-2 text-sm">
+                                {amounts ? <PriceBreakdown amounts={amounts} senior={invoice.is_senior_pwd} /> : (<>
                                 <Row label="Gross sales (net of VAT)" value={invoice.subtotal} />
                                 {Number(invoice.discount_amount) > 0 && (
                                     <Row
@@ -384,6 +389,7 @@ export default function InvoiceShowPage({ invoice, openDeposits, bankAccounts, p
                                     />
                                 )}
                                 <Row label="Output VAT" value={invoice.vat_amount} muted />
+                                </>)}
                                 <Separator className="my-1" />
                                 <Row label="Total due" value={invoice.total_amount} strong />
                                 <Row label="Paid / applied" value={-Number(invoice.amount_paid)} muted />

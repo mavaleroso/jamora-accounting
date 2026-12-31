@@ -23,35 +23,31 @@ Routes: `routes/web.php`, `routes/settings.php`, `routes/console.php`.
 ## 2. Support Classes (`app/Support/`)
 - `EntityContext` — Current company resolution (`SESSION_KEY = 'current_entity_id'`), `runAs()`, `runWithout()`.
 - `ChartOfAccounts` — Chart of accounts helpers/setup.
-- `SystemSettings` — Owner-configurable settings (including discount approval threshold).
+- `SystemSettings` — Owner-configurable settings. Checkout discounts require no separate approval. Source journal approval remains independent.
 - `WithholdingTax` — EWT / CWT helpers.
 - `Audit/AuditLogger` — Audit trail recording.
 - `PermissionCatalog` — Role/permission definitions for Spatie Permission.
 - `PrivateFiles`, `RichText`, `ViewMode`, `MissingValue`.
 
-## 3. Default Chart of Accounts Codes (`config/accounting.php`)
+## 3. Chart of accounts
 
-| Code | Account | Notes |
-| --- | --- | --- |
-| `1000` | Cash on Hand | Default cash account |
-| `1010` | Cash in Bank | Default bank account |
-| `1015` | Cheques on Hand | Regular cheque receipts |
-| `1016` | PDC on Hand | Post-dated cheques |
-| `1020` | Card Clearing | Card settlements before bank deposit |
-| `1030` | E-Wallet Clearing | GCash / e-wallet settlements |
-| `1100` | Accounts Receivable | Customer / payer receivables |
-| `1200` | Inventory | Stock asset (credited on COGS posting) |
-| `1300` | Input VAT | Purchases / bills VAT |
-| `1310` | Creditable Withholding Tax | BIR 2307 withheld by payers |
-| `2100` | Output VAT | VAT collected on taxable sales |
-| `3100` | Retained Earnings | Period close target |
-| `4000` | Sales Revenue | VATable product sales |
-| `4010` | Service Revenue | `service`, `edging`, `repair`, `eye_exam` lines |
-| `4020` | Sales – VAT-Exempt | Senior/PWD & VAT-exempt sales |
-| `4100` | Sales Discounts | Regular discounts (net of VAT) |
-| `4110` | Senior Citizen / PWD Discounts | Statutory 20% discounts |
-| `5000` | Cost of Goods Sold | Debited when product lines carry `unit_cost` (skipped for `no_charge`) |
-| `6450` | Cash Short / Over | Daily closing variance |
+The workbook rows in [jam-opticus.csv](../resources/jam-opticus.csv) define the 127 numbered accounts, normal balances, default entity use, QBO details and report memberships. WorkbookChart translates the rows into system types. ChartOfAccounts adds 15 supplemental ledgers for legacy totals and processing needs, including cheques on hand, unmatched deliveries, and payroll accruals. Clinics also use the retail and COGS accounts for stock received from JAM. The chart page shows report mappings. See [the cutover guide](workbook-cutover.md) for conversion and validation.
+
+| Codes | Purpose |
+| --- | --- |
+| 1001, 1002 | Petty cash and undeposited collections |
+| 1010, 1011–1014, 1015 | AL bank, four shared banks, cheques on hand |
+| 1020, 1021, 1022, 1023 | E-wallet, card, post-dated cheques, funds in transit |
+| 1100, 1120 | Trade receivables and due from related entities |
+| 1200–1203, 1204, 1209 | Product inventory, workshop supplies, unclassified inventory |
+| 1310, 1320 | Input VAT and creditable withholding tax |
+| 2000, 2011, 2100, 2110, 2230 | Trade payables, unmatched deliveries, output VAT, deposits, due to related entities |
+| 3200, 3300 | Retained earnings and opening balance equity |
+| 4010–4013, 4020–4022 | Retail and wholesale merchandise |
+| 4100, 4101, 4200–4202 | Edging, repair, clinical fees |
+| 4300, 4301, 4302 | Senior, PWD and regular discounts |
+| 5010–5013, 5040 | Merchandise cost and stock write-offs |
+| 4440, 5490 | Cash overage and shortage |
 
 ## 4. Optical POS Integration (`config/optical.php`)
 - **Transport:** Authenticated HTTP API (`/api/v1/accounting/*`) configured via `OPTICAL_API_BASE_URL`, `OPTICAL_API_TOKEN`, and `OPTICAL_API_TIMEOUT`.

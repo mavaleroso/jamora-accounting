@@ -37,8 +37,8 @@ beforeEach(function () {
     $this->as = fn (User $user) => $this->actingAs($user)->withSession(['current_entity_id' => $this->entity->id]);
 
     $this->lines = [
-        ['account_id' => Account::where('code', '6100')->value('id'), 'debit' => 500, 'credit' => 0],
-        ['account_id' => Account::where('code', '6200')->value('id'), 'debit' => 0, 'credit' => 500],
+        ['account_id' => Account::where('code', '5300')->value('id'), 'debit' => 500, 'credit' => 0],
+        ['account_id' => Account::where('code', '5304')->value('id'), 'debit' => 0, 'credit' => 500],
     ];
     $this->entry = fn (User $by, string $source = 'manual') => tap(app(JournalPostingService::class)->create([
         'journal_id' => Journal::where('code', 'GJ')->value('id'),

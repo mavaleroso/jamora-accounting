@@ -51,7 +51,7 @@ test('every company\'s bank accounts are listed, each with its company', functio
             ->where('bankAccounts.0.code', 'AJO-BDO')                 // sorted by company: A. Jamora Optical, JAM Opticus
             ->where('bankAccounts.0.company.name', 'A. Jamora Optical')
             ->where('bankAccounts.1.company.name', 'JAM Opticus')
-            ->where('bankAccounts.1.gl_account.code', '1011')         // the ledger in JAM Opticus's own chart
+            ->where('bankAccounts.1.gl_account.code', '1016')         // the ledger in JAM Opticus's own chart
             ->where('companies.0.name', 'A. Jamora Optical')
             ->has('companies', 2)
             ->where('currentCompanyId', $this->aj->id)
@@ -59,7 +59,7 @@ test('every company\'s bank accounts are listed, each with its company', functio
 
     // Another company's account opens and saves in its own company; one the user can't open stays closed.
     ($this->as)()->get("/banks/accounts/{$this->jamBank->id}")->assertOk()
-        ->assertInertia(fn (Assert $page) => $page->where('account.entity.name', 'JAM Opticus')->where('account.gl_account.code', '1011'));
+        ->assertInertia(fn (Assert $page) => $page->where('account.entity.name', 'JAM Opticus')->where('account.gl_account.code', '1016'));
     ($this->as)()->put("/banks/accounts/{$this->jamBank->id}", ['code' => 'JAM-BDO', 'name' => 'JAM Payroll', 'bank_name' => 'BDO', 'is_active' => true])
         ->assertSessionHasNoErrors();
     expect($this->jamBank->fresh()->only(['name', 'entity_id']))->toBe(['name' => 'JAM Payroll', 'entity_id' => $this->jam->id]);
@@ -76,7 +76,7 @@ test('a new account is added to the company picked, with its ledger in that comp
     $ledger = Account::query()->withoutGlobalScope('entity')->findOrFail($account->gl_account_id);
     expect($account->entity_id)->toBe($this->jam->id)
         ->and($ledger->entity_id)->toBe($this->jam->id)
-        ->and($ledger->code)->toBe('1012');
+        ->and($ledger->code)->toBe('1017');
 
     // A ledger of another company's chart is refused; so is a company the user can't open. No company: the current one.
     $ajLedger = Account::query()->withoutGlobalScope('entity')->findOrFail($this->ajBank->gl_account_id);

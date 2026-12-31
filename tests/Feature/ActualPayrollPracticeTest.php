@@ -177,7 +177,7 @@ test('reproduces actual JAM Opticus Sept 1-15 and Sept 16-30 payrolls, GL postin
     $entry = JournalEntry::with('lines.account')->findOrFail($run2->fresh()->journal_entry_id);
     $byCode = $entry->lines->groupBy(fn ($l) => $l->account->code)->map(fn ($ls) => round($ls->sum('debit') - $ls->sum('credit'), 2));
     expect((float) $entry->total_debit)->toBe((float) $entry->total_credit)
-        ->and($byCode['1150'])->toBe(-1032.07); // 250 + 532.07 + 250
+        ->and($byCode['1110'])->toBe(-1032.07); // 250 + 532.07 + 250
 
     // Printable landscape Payroll Sheet renders departments, subtotals, and positive loan totals.
     ($this->as)()->get("/payroll/runs/{$run2->id}/sheet")

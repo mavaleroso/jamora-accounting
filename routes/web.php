@@ -20,6 +20,8 @@ use App\Http\Controllers\Banks\ReconciliationsController;
 use App\Http\Controllers\Billing\CollectionsController;
 use App\Http\Controllers\Billing\DepositsController;
 use App\Http\Controllers\Billing\InvoicesController;
+use App\Http\Controllers\ClinicConversionController;
+use App\Http\Controllers\ClinicLedgerController;
 use App\Http\Controllers\EmployeeManagement\AttendanceController;
 use App\Http\Controllers\EmployeeManagement\BenefitsAdministrationController;
 use App\Http\Controllers\EmployeeManagement\ComplianceController;
@@ -58,9 +60,12 @@ use App\Http\Controllers\Reports\JournalRegisterController;
 use App\Http\Controllers\Reports\OperationalReportsController;
 use App\Http\Controllers\Reports\TrialBalanceController;
 use App\Http\Controllers\ViewModeController;
+use App\Services\Optical\ClinicPosting;
 use App\Services\Reports\OperationalReportService;
 use App\Support\ViewMode;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Validation\ValidationException;
 
 Route::get('/', function () {
     if (auth()->check()) {
@@ -89,6 +94,24 @@ Route::get('/dashboard', function () {
 });
 
 Route::middleware(['auth', 'verified'])->group(function () {
+    Route::match(['get', 'post'], '/clinic-conversion', ClinicConversionController::class)->middleware('can:clinic.convert');
+    Route::get('/clinic-transfers', ClinicLedgerController::class)->middleware('can:clinic.view');
+    Route::post('/clinic-transfers/{uuid}/approve', function (string $uuid, ClinicPosting $service, Request $request) {
+        $request->validate(['wholesale_reference' => 'nullable|string|max:80']);
+        $service->approve($uuid, auth()->user(), $request->input('wholesale_reference'));
+
+        return back();
+    })->middleware('can:clinic.post');
+    Route::post('/clinic-transfers/settle', function (Request $request, ClinicPosting $service) {
+        $d = $request->validate(['clinic' => 'required|in:A_JAMORA,AL_JAMORA', 'reference' => 'required|string|max:40', 'amounts' => 'nullable|array', 'amounts.*' => 'nullable|numeric|min:0|max:999999999|decimal:0,2', 'reverse' => 'nullable|boolean', 'bank_in' => 'nullable|integer|min:1', 'bank_out' => 'nullable|integer|min:1', 'total' => 'required_unless:reverse,1|nullable|numeric|min:0.01|decimal:0,2']);
+        $allocations = array_map(fn ($v) => (int) round($v * 100), array_filter($d['amounts'] ?? []));
+        if (! $request->boolean('reverse') && array_sum($allocations) !== (int) round($d['total'] * 100)) {
+            throw ValidationException::withMessages(['amounts' => 'Allocations must equal the payment.']);
+        }
+        $service->settle($d['clinic'], $d['reference'], $allocations, $request->user(), $request->boolean('reverse') ? $d['reference'] : null, ['JAM_OPTICUS' => $d['bank_in'] ?? null, $d['clinic'] => $d['bank_out'] ?? null]);
+
+        return back();
+    })->middleware('can:clinic.post');
     Route::get('/overview', [OverviewController::class, 'index'])->name('overview');
 
     Route::post('/entities/switch', [EntitiesController::class, 'switch'])->name('entities.switch');
@@ -462,6 +485,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
             $any = 'permission:leave.view|leave.file|requests.approve|requests.manage|attendance.view|attendance.punch|attendance.manage|payroll.view|payroll.manage';
             Route::get('/', 'index')->name('index')->middleware($any);
             Route::post('/', 'store')->name('store')->middleware($any);
+            Route::post('{source}/{id}/reopen', 'reopen')->whereIn('source', ['leave', 'attendance'])->whereNumber('id')
+                ->name('reopen')->middleware('permission:requests.approve');
             Route::post('leave/{leaveRequest}/review', 'reviewLeave')->name('leave.review')->middleware('permission:requests.approve');
             Route::post('leave/{leaveRequest}/cancel', 'cancelLeave')->name('leave.cancel')->middleware($any);
             Route::get('leave/{leaveRequest}/attachment', 'leaveAttachment')->name('leave.attachment')->middleware($any);

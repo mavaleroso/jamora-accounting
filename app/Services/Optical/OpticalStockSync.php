@@ -115,17 +115,27 @@ class OpticalStockSync
 
                 $journalIds = [];
                 if ($total > 0) {
-                    $rule = $this->ledger->rule('inventory_receipt');
+                    $receiptLines = [];
+                    foreach (($receipt['by_type'] ?? []) ?: ['' => ['cost' => $total]] as $type => $group) {
+                        $excluded = $group['overcost_cost'] ?? (count($receipt['by_type'] ?? []) === 1 ? ($receipt['overcost_cost'] ?? 0) : 0);
+                        $amount = round($group['cost'] - $excluded, 2);
+                        if ($amount <= 0) {
+                            continue;
+                        }
+                        $rule = $this->ledger->rule($type ? 'inventory_receipt_'.$type : 'inventory_receipt');
+                        $receiptLines[] = ['account_id' => $rule->debit_account_id, 'debit' => $amount, 'credit' => 0, 'memo' => 'Inventory received'];
+                        $receiptLines[] = ['account_id' => $rule->credit_account_id, 'debit' => 0, 'credit' => $amount, 'memo' => 'Goods received not billed'];
+                    }
+                    if (round(array_sum(array_column($receiptLines, 'debit')), 2) !== $total) {
+                        throw new \RuntimeException('Receipt categories do not match the total cost.');
+                    }
                     $entry = $this->ledger->journal('PJ', [
                         'entry_date' => $receivedOn,
                         'reference' => (string) $receipt['delivery_receipt'],
                         'memo' => 'Delivery '.$receipt['delivery_receipt'].($supplier ? ' from '.$supplier : '')." — {$count} item(s)",
                         'source_type' => 'optical_stock',
                         'source_id' => $movement->id,
-                    ], [
-                        ['account_id' => $rule->debit_account_id, 'debit' => $total, 'credit' => 0, 'memo' => 'Inventory received'],
-                        ['account_id' => $rule->credit_account_id, 'debit' => 0, 'credit' => $total, 'memo' => 'Goods received not billed'.($supplier ? ' — '.$supplier : '')],
-                    ]);
+                    ], $receiptLines);
                     $movement->update(['journal_entry_id' => $entry->id]);
                     $journalIds[] = $entry->id;
                 }
@@ -218,7 +228,7 @@ class OpticalStockSync
 
                 $journalIds = [];
                 if ($cost > 0 && $ruleEvent !== null) {
-                    $rule = $this->ledger->rule($ruleEvent);
+                    $rule = $this->ledger->rule($ruleEvent.'_'.$movement['stock_type']);
                     $entry = $this->ledger->journal('GJ', [
                         'entry_date' => $occurredOn,
                         'reference' => $movement['code'] ?? $key,

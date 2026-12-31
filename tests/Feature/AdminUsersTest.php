@@ -118,8 +118,8 @@ test('a user who touched journal entries cannot be deleted', function () {
         'entry_date' => now()->toDateString(),
         'memo' => 'Reclass',
     ], [
-        ['account_id' => Account::where('code', '6100')->value('id'), 'debit' => 500, 'credit' => 0],
-        ['account_id' => Account::where('code', '6200')->value('id'), 'debit' => 0, 'credit' => 500],
+        ['account_id' => Account::where('code', '5300')->value('id'), 'debit' => 500, 'credit' => 0],
+        ['account_id' => Account::where('code', '5304')->value('id'), 'debit' => 0, 'credit' => 500],
     ], $this->staff);
     $entry->delete();
 

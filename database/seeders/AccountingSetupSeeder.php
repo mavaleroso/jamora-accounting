@@ -38,7 +38,7 @@ class AccountingSetupSeeder extends Seeder
     {
         $cashOnHand = Account::withoutGlobalScope('entity')
             ->where('entity_id', $entity->id)
-            ->where('code', '1000')
+            ->where('code', '1002')
             ->first();
 
         $journals = [
@@ -68,7 +68,7 @@ class AccountingSetupSeeder extends Seeder
         $outputVatAccount = Account::withoutGlobalScope('entity')
             ->where('entity_id', $entity->id)->where('code', '2100')->first();
         $inputVatAccount = Account::withoutGlobalScope('entity')
-            ->where('entity_id', $entity->id)->where('code', '1300')->first();
+            ->where('entity_id', $entity->id)->where('code', '1310')->first();
 
         TaxCode::withoutGlobalScope('entity')->firstOrCreate(
             ['entity_id' => $entity->id, 'code' => 'OVAT'],

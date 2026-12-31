@@ -16,7 +16,7 @@ class WithholdingTax
     public const TYPE = 'ewt';
 
     /** The EWT payable account; each tax code may point elsewhere. */
-    public const PAYABLE_ACCOUNT = '2435';
+    public const PAYABLE_ACCOUNT = '2201';
 
     /** @var list<array{code: string, name: string, rate: float}> */
     public const DEFAULT_CODES = [

@@ -2,6 +2,8 @@
 
 use App\Models\Entity;
 use App\Services\DueTasks;
+use App\Services\Optical\ClinicImport;
+use App\Services\Optical\ClinicReconciliation;
 use App\Services\People\AttendanceCalculator;
 use App\Services\People\ComplianceCalendar;
 use App\Support\PrivateFiles;
@@ -11,6 +13,32 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Storage;
 
+Artisan::command('clinic:reconcile', function (ClinicReconciliation $service) {
+    $failed = false;
+    foreach (['A_JAMORA', 'AL_JAMORA'] as $clinic) {
+        $result = $service->totals($clinic);
+        $this->line($clinic.' (centavos) '.json_encode($result));
+        if (! $result['matched']) {
+            $failed = true;
+            logger()->error('Clinic journal mismatch', ['clinic' => $clinic] + $result);
+        }
+    }
+
+    return $failed ? 1 : 0;
+});
+if (config('clinic.sync')) {
+    Schedule::command('clinic:reconcile')->dailyAt('23:45')->withoutOverlapping();
+}
+
+Artisan::command('clinic:sync {--scheduled : Respect the automatic transfer sync setting}', function (ClinicImport $service) {
+    if ($this->option('scheduled') && ! config('clinic.sync')) {
+        return;
+    }
+    $service->sync();
+});
+if (config('clinic.sync')) {
+    Schedule::command('clinic:sync')->everyMinute()->withoutOverlapping();
+}
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
@@ -70,3 +98,7 @@ Artisan::command('housekeeping:run', function (DueTasks $tasks) {
 
 // Payroll relies on the closed days: without them absences go undeducted and unworked holidays unpaid.
 Schedule::command('housekeeping:run')->everyTenMinutes()->withoutOverlapping();
+
+Artisan::command('clinic:history', function (ClinicImport $service) {
+    $this->line('Historical merchandise orders imported: '.$service->importHistory());
+})->purpose('Refresh read-only merchandise history from Optical');

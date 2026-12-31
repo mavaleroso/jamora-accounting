@@ -102,7 +102,7 @@ beforeEach(function () {
     $this->invAccount = Account::create([
         'entity_id' => $this->entity->id,
         'account_type_id' => $assetType->id,
-        'code' => '1200',
+        'code' => '1209',
         'name' => 'Merchandise Inventory - Frames & Lenses',
         'type' => 'asset',
         'is_active' => true,
@@ -124,7 +124,7 @@ test('cash and bank records register can be accessed and transactions recorded',
 
     // 2. Record a direct receipt into the bank: it posts a journal entry and lands on the bank register.
     $this->seed(AccountingSetupSeeder::class);
-    $revenue = Account::where('code', '4010')->firstOrFail();
+    $revenue = Account::where('code', '4190')->firstOrFail();
 
     $postResponse = $this->withSession(['current_entity_id' => $this->entity->id])
         ->post('/accounting/cash-bank-records', [

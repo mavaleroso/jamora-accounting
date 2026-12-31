@@ -48,6 +48,9 @@ class OpticalSaleSync
      */
     public function process(array $order): string
     {
+        if (($order['ownership_version'] ?? 1) == 2) {
+            return 'skipped';
+        }
         $collector = $this->router->collectorFor($order);
         $doc = $this->documents->find($collector, self::DOC, $order['id']);
         $completedOn = empty($order['deleted_at']) ? $this->router->businessDate($order['completed_at'] ?? null) : null;
@@ -219,7 +222,9 @@ class OpticalSaleSync
 
         $nets = [];
         foreach (array_keys($items) as $k) {
-            $nets[$k] = $basisTotal > 0 ? round($payable * $basis[$k] / $basisTotal, 2) : 0.0;
+            $nets[$k] = ($order['pricing_version'] ?? 1) == 2
+                ? $items[$k]['pricing_cents']['payable'] / 100
+                : ($basisTotal > 0 ? round($payable * $basis[$k] / $basisTotal, 2) : 0.0);
         }
         // Rounding difference goes on the largest line.
         if ($nets !== [] && ($diff = round($payable - array_sum($nets), 2)) != 0.0) {
@@ -230,7 +235,8 @@ class OpticalSaleSync
         return array_map(function (array $item, int $k) use ($nets, $collector) {
             $quantity = max(1, (int) ($item['quantity'] ?? 1));
             $net = $nets[$k];
-            $gross = max($net, round((float) ($item['gross_amount'] ?? $item['amount'] ?? 0), 2));
+            $relief = ($item['pricing_cents']['vat_removed'] ?? 0) / 100;
+            $gross = max($net, round((float) ($item['gross_amount'] ?? $item['amount'] ?? 0) - $relief, 2));
 
             return [
                 'item' => $item,
@@ -263,12 +269,34 @@ class OpticalSaleSync
         $groups = [];
         foreach ($lines as $line) {
             $event = $line['class'] === 'product' ? ($wholesale ? 'sale_product_wholesale' : 'sale_product_retail') : $this->serviceEvent($line['item']);
+            if ($line['class'] === 'product' && ! empty($line['item']['stock_type'])) {
+                $event .= '_'.$line['item']['stock_type'];
+            } elseif ($event === 'sale_service') {
+                $label = strtolower($line['label']);
+                $event = match (true) {
+                    str_contains($label, 'repair') => 'sale_repair',
+                    str_contains($label, 'edging') => 'sale_edging',
+                    $owner->code === 'JAM_OPTICUS' => 'sale_service',
+                    $this->lineType($line) === 'eye_exam' => 'sale_eye_exam',
+                    default => 'sale_clinical',
+                };
+            }
             $groups[$event]['gross'] = ($groups[$event]['gross'] ?? 0) + $line['gross'];
             $groups[$event]['net'] = ($groups[$event]['net'] ?? 0) + $line['net'];
+            if (($order['pricing_version'] ?? 1) == 2) {
+                $groups[$event]['vat_cents'] = ($groups[$event]['vat_cents'] ?? 0) + $line['item']['pricing_cents']['vat'];
+            }
         }
 
         $total = round(array_sum(array_column($lines, 'net')), 2);
         $discount = round(array_sum(array_column($lines, 'discount')), 2);
+        $pricedExempt = $exempt && ($order['pricing_version'] ?? 1) == 2;
+        $senior = $exempt && (! $pricedExempt || in_array(strtoupper(trim($order['category'] ?? '')), config('optical.vat_exempt_categories'), true));
+        $statutory = $senior ? $discount : 0;
+        if ($senior && $pricedExempt) {
+            $statutory = collect($lines)->sum(fn ($line) => $line['item']['pricing_cents']['category']) / 100;
+        }
+        $regular = round($discount - $statutory, 2);
         if ($total <= 0 && $discount <= 0) {
             return;
         }
@@ -276,7 +304,7 @@ class OpticalSaleSync
         $vatTotal = 0.0;
         $revenue = [];
         foreach ($groups as $event => $g) {
-            $vat = $vatable ? round($g['net'] * $rate / (1 + $rate), 2) : 0.0;
+            $vat = $vatable ? (isset($g['vat_cents']) ? $g['vat_cents'] / 100 : round($g['net'] * $rate / (1 + $rate), 2)) : 0.0;
             $vatTotal += $vat;
             $revenue[$event] = round($g['gross'] - $vat, 2);
         }
@@ -286,16 +314,25 @@ class OpticalSaleSync
         $number = 'OPT-'.($order['ts_no'] ?: $order['id']).($split ? '-'.$this->shortCode($owner) : '');
         $customer = trim((string) ($order['customer_name'] ?? ''));
 
+        $reference = $this->router->salesInvoiceNo($order, $owner);
+        if ($owner->code === 'JAM_OPTICUS' && $reference) {
+            DB::table('clinic_billing_lock')->lockForUpdate()->first();
+        }
+        if ($owner->code === 'JAM_OPTICUS' && $reference && DB::table('clinic_inbox')->where('wholesale_reference', $reference)->lockForUpdate()->exists()) {
+            throw new RuntimeException('This invoice number is already used for a clinic wholesale sale.');
+        }
         $invoice = Invoice::query()->create([
             'entity_id' => $owner->id,
             'partner_id' => $partner->id,
             'invoice_no' => $number,
-            'bir_si_or_no' => $this->router->salesInvoiceNo($order, $owner),
+            'bir_si_or_no' => $reference,
             'invoice_date' => $date,
             'due_date' => $date,
             'pricing_type' => $wholesale ? 'wholesale' : 'retail',
             'status' => 'confirmed',
-            'is_senior_pwd' => $exempt,
+            'is_senior_pwd' => $senior,
+            'senior_pwd_discount_total' => $statutory,
+            'regular_discount_total' => $regular,
             'is_vat_exempt' => $exempt,
             'subtotal' => round(array_sum($revenue), 2),
             'discount_amount' => $discount,
@@ -314,6 +351,7 @@ class OpticalSaleSync
                 'invoice_id' => $invoice->id,
                 'line_no' => $n + 1,
                 'line_type' => $this->lineType($line),
+                'pricing_cents' => $line['item']['pricing_cents'] ?? null,
                 'description' => mb_substr($line['label'], 0, 250),
                 'quantity' => $line['quantity'],
                 'unit_price' => round($line['gross'] / $line['quantity'], 2),
@@ -332,11 +370,14 @@ class OpticalSaleSync
             'partner_type' => Partner::class,
             'partner_id' => $partner->id,
         ]];
-        if ($discount > 0) {
-            $entryLines[] = ['account_id' => $this->ledger->rule($exempt ? 'sale_senior_pwd_discount' : 'sale_discount')->debit_account_id, 'debit' => $discount, 'credit' => 0, 'memo' => $exempt ? 'Senior citizen / PWD discount' : 'Sales discounts'];
+        if ($statutory > 0) {
+            $entryLines[] = ['account_id' => $this->ledger->rule(strtoupper(trim($order['category'] ?? '')) === 'PWD' ? 'sale_pwd_discount' : 'sale_senior_pwd_discount')->debit_account_id, 'debit' => $statutory, 'credit' => 0, 'memo' => 'Senior citizen / PWD discount'];
+        }
+        if ($regular > 0) {
+            $entryLines[] = ['account_id' => $this->ledger->rule('sale_discount')->debit_account_id, 'debit' => $regular, 'credit' => 0, 'memo' => 'Sales discounts'];
         }
         foreach ($revenue as $event => $amount) {
-            $entryLines[] = ['account_id' => $this->ledger->rule($event)->credit_account_id, 'debit' => 0, 'credit' => $amount, 'memo' => str_starts_with($event, 'sale_service') ? 'Service revenue' : 'Product sales'];
+            $entryLines[] = ['account_id' => $this->ledger->rule($event)->credit_account_id, 'debit' => 0, 'credit' => $amount, 'memo' => str_starts_with($event, 'sale_product') ? 'Product sales' : 'Service revenue'];
         }
         if ($vatTotal > 0) {
             $entryLines[] = ['account_id' => $this->ledger->rule('output_vat')->credit_account_id, 'debit' => 0, 'credit' => $vatTotal, 'memo' => 'Output VAT'];
@@ -375,6 +416,7 @@ class OpticalSaleSync
         $customer = trim((string) ($order['customer_name'] ?? ''));
         $total = 0.0;
         $movements = [];
+        $costs = [];
 
         foreach ($productLines as $line) {
             $cost = round($line['unit_cost'] * $line['quantity'], 2);
@@ -385,6 +427,8 @@ class OpticalSaleSync
                 $cost = 0.0;
             }
             $total += $cost;
+            $event = empty($line['item']['stock_type']) ? 'cogs' : 'cogs_'.$line['item']['stock_type'];
+            $costs[$event] = round(($costs[$event] ?? 0) + $cost, 2);
 
             $movements[] = InventoryMovement::query()->create([
                 'entity_id' => $entity->id,
@@ -417,17 +461,19 @@ class OpticalSaleSync
         $total = round($total, 2);
         $entryId = null;
         if ($total > 0) {
-            $rule = $this->ledger->rule('cogs');
+            $costLines = [];
+            foreach (array_filter($costs) as $event => $amount) {
+                $rule = $this->ledger->rule($event);
+                $costLines[] = ['account_id' => $rule->debit_account_id, 'debit' => $amount, 'credit' => 0, 'memo' => 'Cost of goods sold'];
+                $costLines[] = ['account_id' => $rule->credit_account_id, 'debit' => 0, 'credit' => $amount, 'memo' => 'Inventory issued'];
+            }
             $entryId = $this->ledger->journal('GJ', [
                 'entry_date' => $date,
                 'reference' => (string) $order['ts_no'],
                 'memo' => 'Cost of goods sold — optical order '.$order['ts_no'],
                 'source_type' => 'optical_cogs',
                 'source_id' => $movements[0]->id,
-            ], [
-                ['account_id' => $rule->debit_account_id, 'debit' => $total, 'credit' => 0, 'memo' => 'Cost of goods sold'],
-                ['account_id' => $rule->credit_account_id, 'debit' => 0, 'credit' => $total, 'memo' => 'Inventory issued'],
-            ])->id;
+            ], $costLines)->id;
             $meta['journal_entry_ids'][] = $entryId;
         }
 

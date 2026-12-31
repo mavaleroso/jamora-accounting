@@ -1,3 +1,4 @@
+import { ReopenRequest } from './reopen-request';
 import { DataTable } from '@/components/data-table';
 import { PersonAvatar } from '@/components/person-avatar';
 import { Badge } from '@/components/ui/badge';
@@ -269,6 +270,9 @@ export function RequestDataTable({
                         <Badge variant="outline" className={TONE[st.tone]}>
                             {st.label}
                         </Badge>
+                        {perspective.canReview && item.status === 'declined' && (
+                            <ReopenRequest source={item.source} id={item.id} employeeId={item.employee?.id} label="Undo decline" />
+                        )}
                         {item.status !== 'pending' && item.decided_by && (
                             <div className="text-muted-foreground mt-1 text-[11px]">by {item.decided_by}</div>
                         )}

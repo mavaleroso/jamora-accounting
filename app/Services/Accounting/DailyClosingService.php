@@ -19,7 +19,7 @@ use Illuminate\Validation\ValidationException;
  *  - Daily closing replaces the handwritten Cashier's Report.
  *  - One numbered closing per branch per day.
  *  - Collections by mode are totalled by the system from that day's receipts (not typed).
- *  - Cash counted is typed by the cashier; Short / over = cash counted − cash collected, posted to Cash short / over (6450).
+ *  - Cash counted is typed by the cashier; Short / over = cash counted − cash collected, posted to Cash shortage (5490) or overage (4440).
  *  - Deposit lines post Dr Bank, Cr Cash on hand (1000) or Cheques on hand (1015).
  *  - When one company's collection is deposited into another company's bank account (Section 9), the system records
  *    Due from Related Entities (1400) in the collecting company and Due to Related Entities (2600) in the bank owner.
@@ -193,8 +193,8 @@ class DailyClosingService
 
             // 1. Post Cash Short / Over if cash_counted != cash_collected
             if (abs($shortOver) >= 0.01) {
-                $cashOnHand = $this->account('1000', $entity->id);
-                $shortOverAccount = $this->account('6450', $entity->id);
+                $cashOnHand = $this->account('1002', $entity->id);
+                $shortOverAccount = $this->account($shortOver > 0 ? '4440' : '5490', $entity->id);
                 $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
                 $absDiff = round(abs($shortOver), 2);
                 $isOverage = $shortOver > 0;
@@ -279,7 +279,7 @@ class DailyClosingService
     {
         $bank = $this->cash->bankAccountFor((int) $dep['bank_account_id'], allowCrossEntity: true);
         $sourceMode = ($dep['source_mode'] ?? 'cash') === 'cheque' ? 'cheque' : 'cash';
-        $sourceCode = $sourceMode === 'cheque' ? '1015' : '1000';
+        $sourceCode = $sourceMode === 'cheque' ? '1015' : '1002';
         $sourceAccount = $this->account($sourceCode, $collector->id);
         $amount = round((float) $dep['amount'], 2);
         $slipNo = trim((string) $dep['deposit_slip_no']);
@@ -330,7 +330,7 @@ class DailyClosingService
 
         // Cross-company bank deposit (PDF Section 9): record Due from / Due to between the two companies.
         $bankOwner = Entity::query()->findOrFail($bank->entity_id);
-        $dueFrom = $this->account('1400', $collector->id);
+        $dueFrom = $this->account('1120', $collector->id);
         $collectorMemo = "Daily closing {$closing->report_no} — Deposit slip {$slipNo} into {$bankOwner->name} bank ({$bank->name})";
 
         $collectorEntry = $this->cash->journal([
@@ -348,7 +348,7 @@ class DailyClosingService
 
         $ownerEntry = $this->entityContext->runAs($bankOwner, function () use ($bank, $bankOwner, $collector, $closing, $slipNo, $amount, $date, $userId) {
             $bankGl = ChartOfAccounts::ensureBankLedger($bank, $bankOwner->id);
-            $dueTo = $this->account('2600', $bankOwner->id);
+            $dueTo = $this->account('2230', $bankOwner->id);
             $ownerJournal = Journal::query()->where('code', 'GJ')->firstOrFail();
             $ownerMemo = "Deposit slip {$slipNo} from {$collector->name} daily closing {$closing->report_no}";
 

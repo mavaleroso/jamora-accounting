@@ -85,7 +85,7 @@ class PeriodCloseService
 
     protected function createYearEndClosingEntry(AccountingPeriod $period, User $user): void
     {
-        $retainedEarningsCode = config('accounting.retained_earnings_code', '3100');
+        $retainedEarningsCode = config('accounting.retained_earnings_code', '3200');
         $retainedEarnings = Account::where('code', $retainedEarningsCode)->first()
             ?? Account::where('name', 'like', '%Retained Earnings%')->first();
 

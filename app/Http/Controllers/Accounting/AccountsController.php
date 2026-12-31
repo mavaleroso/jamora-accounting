@@ -35,6 +35,18 @@ class AccountsController extends Controller
 
         $paginator = $query->paginate($pageSize, ['*'], 'page', $page);
 
+        $workbook = \App\Support\WorkbookChart::rows();
+        foreach ($paginator as $account) {
+            if ($row = $workbook[$account->code] ?? null) {
+                $account->setAttribute('workbook', [
+                    'group' => $row['Group'],
+                    'normal' => $row['Normal Balance'],
+                    'detail' => $row['QBO Detail Type'],
+                    'reports' => array_keys(array_filter(array_slice($row, 12, 12))),
+                ]);
+            }
+        }
+
         $accountTypes = AccountType::query()
             ->orderBy('name')
             ->get(['id', 'name', 'classification', 'normal_balance', 'statement']);

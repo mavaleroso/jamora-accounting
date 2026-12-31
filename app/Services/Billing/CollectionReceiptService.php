@@ -163,7 +163,7 @@ class CollectionReceiptService
                 ];
             }
             if ($taxWithheld > 0) {
-                $cwtAccount = $this->account('1310');
+                $cwtAccount = $this->account('1320');
                 $journalLines[] = [
                     'account_id' => $cwtAccount->id,
                     'debit' => $taxWithheld,
@@ -313,7 +313,7 @@ class CollectionReceiptService
 
         return DB::transaction(function () use ($receipt, $maturityDate, $userId) {
             $chequesOnHand = $this->account('1015');
-            $pdcOnHand = $this->account('1016');
+            $pdcOnHand = $this->account('1022');
             $journal = Journal::query()->where('code', 'GJ')->firstOrFail();
             $amount = round((float) $receipt->amount_received, 2);
             $memo = "PDC matured to Cheques on Hand — Cheque #{$receipt->reference} ({$receipt->cheque_bank})";

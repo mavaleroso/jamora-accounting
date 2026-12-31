@@ -2,8 +2,11 @@
 
 use App\Enums\RoleEnum;
 use App\Models\AttendanceRequest;
+use App\Models\DtrEntry;
 use App\Models\Employee;
 use App\Models\Entity;
+use App\Models\LeaveBalance;
+use App\Models\LeaveLedgerEntry;
 use App\Models\LeaveRequest;
 use App\Models\LeaveType;
 use App\Models\User;
@@ -99,4 +102,62 @@ test('the owner decides employees\' requests, the accountant\'s own included, an
     $overtime = AttendanceRequest::query()->withoutGlobalScopes()->where('employee_id', $this->staffEmployee->id)->sole();
     ($this->as)($this->owner)->post("/employee-management/attendance/requests/{$overtime->id}/review", ['status' => 'approved'])->assertSessionHasNoErrors();
     expect($overtime->fresh()->status)->toBe('approved');
+});
+
+test('only admins can return rejected overtime to pending for another decision', function () {
+    ($this->fileOvertime)($this->staff)->assertSessionHasNoErrors();
+    $item = AttendanceRequest::withoutEntityScope()->sole();
+    $url = "/employee-management/requests/attendance/{$item->id}";
+    ($this->as)($this->owner)->post("$url/review", ['decision' => 'declined', 'remarks' => 'Wrong date'])->assertSessionHasNoErrors();
+    $this->accountant->givePermissionTo('requests.approve');
+    ($this->as)($this->accountant)->post("$url/reopen")->assertForbidden();
+    expect($item->fresh()->status)->toBe('rejected');
+
+    ($this->as)($this->owner)->post("$url/reopen")->assertSessionHasNoErrors();
+    expect($item->refresh()->status)->toBe('pending')
+        ->and($item->reviewed_at)->toBeNull()
+        ->and($item->reviewed_by)->toBeNull()
+        ->and($item->review_remarks)->toBeNull();
+    ($this->as)($this->owner)->post("$url/review", ['decision' => 'approved'])->assertSessionHasNoErrors();
+    ($this->as)($this->owner)->post("$url/reopen")->assertSessionHasErrors('status');
+    expect($item->fresh()->status)->toBe('approved');
+});
+
+test('undoing a leave decline restores the reservation exactly once and requires available credits', function () {
+    $this->vl->update(['balance_tracked' => true, 'annual_entitlement' => 5]);
+    ($this->fileLeave)($this->staff)->assertSessionHasNoErrors();
+    $item = LeaveRequest::withoutEntityScope()->sole();
+    $url = "/employee-management/requests/leave/{$item->id}";
+    ($this->as)($this->owner)->post("$url/review", ['decision' => 'declined', 'remarks' => 'Staffing'])->assertSessionHasNoErrors();
+    $balance = LeaveBalance::withoutEntityScope()->sole();
+    expect($balance->reserved)->toBe(0.0);
+    $balance->update(['used' => $balance->available]);
+    ($this->as)($this->owner)->post("$url/reopen")->assertSessionHasErrors('status');
+    expect($item->fresh()->status)->toBe('declined');
+
+    $balance->update(['used' => 0]);
+    ($this->as)($this->owner)->post("$url/reopen")->assertSessionHasNoErrors();
+    ($this->as)($this->owner)->post("$url/reopen")->assertSessionHasErrors('status');
+    expect($item->refresh()->status)->toBe('pending')
+        ->and($item->approved_at)->toBeNull()
+        ->and($item->approved_by)->toBeNull()
+        ->and($item->rejection_reason)->toBeNull()
+        ->and($balance->fresh()->reserved)->toBe(1.0)
+        ->and(LeaveLedgerEntry::where('leave_request_id', $item->id)->orderBy('id')->pluck('action')->all())->toBe(['reserve', 'release', 'reserve']);
+});
+
+test('reopening respects payroll locks and replacement requests', function () {
+    ($this->fileOvertime)($this->staff)->assertSessionHasNoErrors();
+    $item = AttendanceRequest::withoutEntityScope()->sole();
+    $url = "/employee-management/requests/attendance/{$item->id}";
+    ($this->as)($this->owner)->post("$url/review", ['decision' => 'declined', 'remarks' => 'Resubmit'])->assertSessionHasNoErrors();
+    $day = DtrEntry::create([
+        'entity_id' => $this->entity->id, 'employee_id' => $this->staffEmployee->id,
+        'work_date' => '2026-10-14', 'status' => DtrEntry::STATUS_LOCKED,
+    ]);
+    ($this->as)($this->owner)->post("$url/reopen")->assertSessionHasErrors('status');
+    $day->update(['status' => DtrEntry::STATUS_OPEN]);
+    ($this->fileOvertime)($this->staff)->assertSessionHasNoErrors();
+    ($this->as)($this->owner)->post("$url/reopen")->assertSessionHasErrors('status');
+    expect($item->fresh()->status)->toBe('rejected');
 });

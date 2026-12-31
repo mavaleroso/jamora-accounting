@@ -4,6 +4,9 @@ namespace App\Enums;
 
 enum PermissionEnum: string
 {
+    case ClinicView = 'clinic.view';
+    case ClinicPost = 'clinic.post';
+    case ClinicConvert = 'clinic.convert';
     case DashboardView = 'dashboard.view';
     case AccountsView = 'accounts.view';
     case AccountsManage = 'accounts.manage';

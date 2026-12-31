@@ -20,6 +20,10 @@ use Illuminate\Support\Facades\DB;
 class ChartOfAccounts
 {
     public const ACCOUNT_TYPES = [
+        ['name' => 'Contra Assets', 'classification' => 'asset', 'normal_balance' => 'credit', 'statement' => 'BS'],
+        ['name' => 'Contra Equity', 'classification' => 'equity', 'normal_balance' => 'debit', 'statement' => 'BS'],
+        ['name' => 'Contra Revenue', 'classification' => 'revenue', 'normal_balance' => 'debit', 'statement' => 'IS'],
+        ['name' => 'Contra Cost of Sales', 'classification' => 'expense', 'normal_balance' => 'credit', 'statement' => 'IS'],
         ['name' => 'Current Assets', 'classification' => 'asset', 'normal_balance' => 'debit', 'statement' => 'BS'],
         ['name' => 'Non-current Assets', 'classification' => 'asset', 'normal_balance' => 'debit', 'statement' => 'BS'],
         ['name' => 'Current Liabilities', 'classification' => 'liability', 'normal_balance' => 'credit', 'statement' => 'BS'],
@@ -33,58 +37,22 @@ class ChartOfAccounts
     ];
 
     /** @var list<array{code: string, name: string, type: string, cash_flow_section?: string, description?: string}> */
-    public const ACCOUNTS = [
-        ['code' => '1000', 'name' => 'Cash on Hand', 'type' => 'Current Assets', 'cash_flow_section' => 'operating'],
-        ['code' => '1010', 'name' => 'Cash in Bank', 'type' => 'Current Assets', 'cash_flow_section' => 'operating', 'description' => 'Each bank account has its own sub-account under this one.'],
+    public const SUPPLEMENTAL = [
         ['code' => '1015', 'name' => 'Cheques on Hand', 'type' => 'Current Assets', 'cash_flow_section' => 'operating', 'description' => 'Dated cheques received from customers/payers awaiting bank deposit through daily closing.'],
-        ['code' => '1016', 'name' => 'Post-Dated Cheques on Hand', 'type' => 'Current Assets', 'cash_flow_section' => 'operating', 'description' => 'Post-dated cheques held until their maturity date, when they move to Cheques on Hand.'],
-        ['code' => '1020', 'name' => 'Card Clearing', 'type' => 'Current Assets', 'cash_flow_section' => 'operating', 'description' => 'Card collections awaiting settlement to the bank.'],
-        ['code' => '1030', 'name' => 'GCash / E-Wallet Clearing', 'type' => 'Current Assets', 'cash_flow_section' => 'operating', 'description' => 'E-wallet collections awaiting transfer to the bank.'],
-        ['code' => '1100', 'name' => 'Accounts Receivable', 'type' => 'Current Assets', 'cash_flow_section' => 'operating'],
-        ['code' => '1150', 'name' => 'Advances to Employees', 'type' => 'Current Assets', 'cash_flow_section' => 'operating', 'description' => 'Employee cash advances and company loans recovered through payroll.'],
-        ['code' => '1200', 'name' => 'Inventory', 'type' => 'Current Assets'],
-        ['code' => '1300', 'name' => 'Input VAT', 'type' => 'Current Assets'],
-        ['code' => '1310', 'name' => 'Creditable Withholding Tax (BIR 2307)', 'type' => 'Current Assets', 'cash_flow_section' => 'operating', 'description' => 'Income tax withheld by payers (e.g. PhilHealth, corporate accounts) evidenced by BIR Form 2307.'],
-        ['code' => '1400', 'name' => 'Due from Related Entities', 'type' => 'Current Assets', 'cash_flow_section' => 'operating', 'description' => 'Amounts another group entity collected on this entity\'s behalf.'],
-        ['code' => '1500', 'name' => 'Property and Equipment', 'type' => 'Non-current Assets', 'cash_flow_section' => 'investing'],
-        ['code' => '1510', 'name' => 'Accumulated Depreciation', 'type' => 'Non-current Assets', 'description' => 'Contra asset: credit balance.'],
-        ['code' => '2000', 'name' => 'Accounts Payable', 'type' => 'Current Liabilities', 'cash_flow_section' => 'operating'],
-        ['code' => '2100', 'name' => 'Output VAT', 'type' => 'Current Liabilities'],
-        ['code' => '2200', 'name' => 'Accrued Expenses', 'type' => 'Current Liabilities', 'cash_flow_section' => 'operating'],
-        ['code' => '2210', 'name' => 'Goods Received Not Billed', 'type' => 'Current Liabilities', 'cash_flow_section' => 'operating', 'description' => 'Supplier deliveries received into inventory; cleared when the supplier bill is entered.'],
-        ['code' => '2300', 'name' => 'Customer Deposits', 'type' => 'Current Liabilities', 'cash_flow_section' => 'operating'],
-        ['code' => '2400', 'name' => 'SSS Payable', 'type' => 'Current Liabilities'],
-        ['code' => '2405', 'name' => 'SSS Loans Payable', 'type' => 'Current Liabilities', 'description' => 'Employee SSS salary and calamity loan amortizations withheld for remittance.'],
-        ['code' => '2410', 'name' => 'PhilHealth Payable', 'type' => 'Current Liabilities'],
-        ['code' => '2420', 'name' => 'Pag-IBIG Payable', 'type' => 'Current Liabilities'],
-        ['code' => '2425', 'name' => 'Pag-IBIG Loans Payable', 'type' => 'Current Liabilities', 'description' => 'Employee Pag-IBIG multi-purpose and calamity loan amortizations withheld for remittance.'],
-        ['code' => '2430', 'name' => 'Withholding Tax Payable', 'type' => 'Current Liabilities'],
-        ['code' => '2435', 'name' => 'Expanded Withholding Tax Payable', 'type' => 'Current Liabilities', 'description' => 'EWT withheld from supplier payments (BIR 2307 / 1601-EQ).'],
-        ['code' => '2440', 'name' => 'Other Payroll Deductions Payable', 'type' => 'Current Liabilities'],
-        ['code' => '2450', 'name' => 'Employee Benefits Payable', 'type' => 'Current Liabilities'],
-        ['code' => '2500', 'name' => 'Salaries Payable', 'type' => 'Current Liabilities'],
-        ['code' => '2600', 'name' => 'Due to Related Entities', 'type' => 'Current Liabilities', 'cash_flow_section' => 'operating', 'description' => 'Amounts this entity collected on another group entity\'s behalf.'],
-        ['code' => '3000', 'name' => 'Capital', 'type' => 'Equity', 'cash_flow_section' => 'financing'],
-        ['code' => '3100', 'name' => 'Retained Earnings', 'type' => 'Equity'],
-        ['code' => '3900', 'name' => 'Opening Balance Equity', 'type' => 'Equity', 'description' => 'Contra side of go-live opening balances; close to Capital / Retained Earnings once complete.'],
+        ['code' => '1209', 'name' => 'Inventory', 'type' => 'Current Assets'],
+        ['code' => '1590', 'name' => 'Property and Equipment', 'type' => 'Non-current Assets', 'cash_flow_section' => 'investing'],
+        ['code' => '1591', 'name' => 'Accumulated Depreciation', 'type' => 'Non-current Assets', 'description' => 'Contra asset: credit balance.'],
+        ['code' => '2011', 'name' => 'Goods Received Not Billed', 'type' => 'Current Liabilities', 'cash_flow_section' => 'operating', 'description' => 'Supplier deliveries received into inventory; cleared when the supplier bill is entered.'],
+        ['code' => '2214', 'name' => 'Pag-IBIG Loans Payable', 'type' => 'Current Liabilities', 'description' => 'Employee Pag-IBIG multi-purpose and calamity loan amortizations withheld for remittance.'],
+        ['code' => '2215', 'name' => 'Other Payroll Deductions Payable', 'type' => 'Current Liabilities'],
+        ['code' => '2223', 'name' => 'Employee Benefits Payable', 'type' => 'Current Liabilities'],
         ['code' => '4000', 'name' => 'Sales Revenue', 'type' => 'Operating Revenue'],
         ['code' => '4005', 'name' => 'Sales Revenue – Wholesale', 'type' => 'Operating Revenue'],
-        ['code' => '4010', 'name' => 'Service Revenue', 'type' => 'Operating Revenue'],
-        ['code' => '4020', 'name' => 'Sales Revenue – VAT-Exempt', 'type' => 'Operating Revenue', 'description' => 'VAT-exempt sales (such as Senior Citizen and PWD sales).'],
-        ['code' => '4100', 'name' => 'Sales Discounts', 'type' => 'Operating Revenue', 'description' => 'Contra revenue account'],
-        ['code' => '4110', 'name' => 'Senior Citizen / PWD Discounts', 'type' => 'Operating Revenue', 'description' => 'Contra revenue: statutory 20% discounts (RA 9994 / RA 10754).'],
+        ['code' => '4190', 'name' => 'Service Revenue', 'type' => 'Operating Revenue'],
+        ['code' => '4090', 'name' => 'Sales Revenue – VAT-Exempt', 'type' => 'Operating Revenue', 'description' => 'VAT-exempt sales (such as Senior Citizen and PWD sales).'],
         ['code' => '5000', 'name' => 'Cost of Goods Sold', 'type' => 'Cost of Sales'],
-        ['code' => '5010', 'name' => 'Inventory Losses and Write-offs', 'type' => 'Cost of Sales', 'description' => 'Defective, expired and edging-loss stock.'],
-        ['code' => '6000', 'name' => 'Salaries and Wages', 'type' => 'Operating Expenses'],
-        ['code' => '6010', 'name' => 'Employer Statutory Contributions', 'type' => 'Operating Expenses'],
-        ['code' => '6020', 'name' => 'Employee Benefits Expense', 'type' => 'Operating Expenses'],
-        ['code' => '6100', 'name' => 'Rent Expense', 'type' => 'Operating Expenses'],
-        ['code' => '6200', 'name' => 'Utilities Expense', 'type' => 'Operating Expenses'],
-        ['code' => '6300', 'name' => 'Office Supplies', 'type' => 'Operating Expenses'],
-        ['code' => '6400', 'name' => 'Miscellaneous Expense', 'type' => 'Other Expenses'],
-        ['code' => '6450', 'name' => 'Cash Short / Over', 'type' => 'Other Expenses', 'description' => 'Difference between cash counted and cash collected at daily closing.'],
-        ['code' => '6500', 'name' => 'Depreciation Expense', 'type' => 'Operating Expenses'],
-        ['code' => '6600', 'name' => 'Bank and Merchant Fees', 'type' => 'Operating Expenses'],
+        ['code' => '5208', 'name' => 'Employer Statutory Contributions', 'type' => 'Operating Expenses'],
+        ['code' => '5304', 'name' => 'Utilities Expense', 'type' => 'Operating Expenses'],
     ];
 
     /**
@@ -96,15 +64,15 @@ class ChartOfAccounts
         'JAM_OPTICUS' => [
             '4000' => 'Product Sales – Retail',
             '4005' => 'Product Sales – Wholesale',
-            '4010' => 'Service Revenue – Edging & Repair',
+            '4190' => 'Service Revenue – Edging & Repair',
         ],
         'A_JAMORA' => [
             '4000' => 'Product Sales',
-            '4010' => 'Clinical Services – Eye Exams & Consultations',
+            '4190' => 'Clinical Services – Eye Exams & Consultations',
         ],
         'AL_JAMORA' => [
             '4000' => 'Product Sales',
-            '4010' => 'Clinical Services – Pediatric & General Eye Care',
+            '4190' => 'Clinical Services – Pediatric & General Eye Care',
         ],
     ];
 
@@ -118,23 +86,52 @@ class ChartOfAccounts
      * @var list<array{event: string, name: string, debit: string, credit: string}>
      */
     public const POSTING_RULES = [
-        ['event' => 'deposit_cash', 'name' => 'Cash payment received before completion', 'debit' => '1000', 'credit' => '2300'],
-        ['event' => 'deposit_card', 'name' => 'Card payment received before completion', 'debit' => '1020', 'credit' => '2300'],
-        ['event' => 'deposit_ewallet', 'name' => 'E-wallet payment received before completion', 'debit' => '1030', 'credit' => '2300'],
-        ['event' => 'deposit_opening', 'name' => 'Deposit carried in at go-live', 'debit' => '3900', 'credit' => '2300'],
+        ['event' => 'sale_product_retail_frame', 'name' => 'Retail - frame', 'debit' => '1100', 'credit' => '4010'],
+        ['event' => 'sale_product_wholesale_frame', 'name' => 'Wholesale - frame', 'debit' => '1100', 'credit' => '4020'],
+        ['event' => 'cogs_frame', 'name' => 'Cost of sales - frame', 'debit' => '5010', 'credit' => '1200'],
+        ['event' => 'inventory_receipt_frame', 'name' => 'Stock receipt - frame', 'debit' => '1200', 'credit' => '2011'],
+        ['event' => 'inventory_return_frame', 'name' => 'Supplier return - frame', 'debit' => '2011', 'credit' => '1200'],
+        ['event' => 'inventory_writeoff_frame', 'name' => 'Write-off - frame', 'debit' => '5040', 'credit' => '1200'],
+        ['event' => 'sale_product_retail_lens', 'name' => 'Retail - lens', 'debit' => '1100', 'credit' => '4011'],
+        ['event' => 'sale_product_wholesale_lens', 'name' => 'Wholesale - lens', 'debit' => '1100', 'credit' => '4021'],
+        ['event' => 'cogs_lens', 'name' => 'Cost of sales - lens', 'debit' => '5011', 'credit' => '1201'],
+        ['event' => 'inventory_receipt_lens', 'name' => 'Stock receipt - lens', 'debit' => '1201', 'credit' => '2011'],
+        ['event' => 'inventory_return_lens', 'name' => 'Supplier return - lens', 'debit' => '2011', 'credit' => '1201'],
+        ['event' => 'inventory_writeoff_lens', 'name' => 'Write-off - lens', 'debit' => '5040', 'credit' => '1201'],
+        ['event' => 'sale_product_retail_solution', 'name' => 'Retail - solution', 'debit' => '1100', 'credit' => '4012'],
+        ['event' => 'sale_product_wholesale_solution', 'name' => 'Wholesale - solution', 'debit' => '1100', 'credit' => '4022'],
+        ['event' => 'cogs_solution', 'name' => 'Cost of sales - solution', 'debit' => '5012', 'credit' => '1202'],
+        ['event' => 'inventory_receipt_solution', 'name' => 'Stock receipt - solution', 'debit' => '1202', 'credit' => '2011'],
+        ['event' => 'inventory_return_solution', 'name' => 'Supplier return - solution', 'debit' => '2011', 'credit' => '1202'],
+        ['event' => 'inventory_writeoff_solution', 'name' => 'Write-off - solution', 'debit' => '5040', 'credit' => '1202'],
+        ['event' => 'sale_product_retail_accessory', 'name' => 'Retail - accessory', 'debit' => '1100', 'credit' => '4013'],
+        ['event' => 'sale_product_wholesale_accessory', 'name' => 'Wholesale - accessory', 'debit' => '1100', 'credit' => '4022'],
+        ['event' => 'cogs_accessory', 'name' => 'Cost of sales - accessory', 'debit' => '5013', 'credit' => '1203'],
+        ['event' => 'inventory_receipt_accessory', 'name' => 'Stock receipt - accessory', 'debit' => '1203', 'credit' => '2011'],
+        ['event' => 'inventory_return_accessory', 'name' => 'Supplier return - accessory', 'debit' => '2011', 'credit' => '1203'],
+        ['event' => 'inventory_writeoff_accessory', 'name' => 'Write-off - accessory', 'debit' => '5040', 'credit' => '1203'],
+        ['event' => 'sale_pwd_discount', 'name' => 'PWD discount', 'debit' => '4301', 'credit' => '1100'],
+        ['event' => 'sale_edging', 'name' => 'Edging', 'debit' => '1100', 'credit' => '4100'],
+        ['event' => 'sale_repair', 'name' => 'Repair', 'debit' => '1100', 'credit' => '4101'],
+        ['event' => 'sale_eye_exam', 'name' => 'Eye exam', 'debit' => '1100', 'credit' => '4200'],
+        ['event' => 'sale_clinical', 'name' => 'Clinical', 'debit' => '1100', 'credit' => '4202'],
+        ['event' => 'deposit_cash', 'name' => 'Cash payment received before completion', 'debit' => '1002', 'credit' => '2110'],
+        ['event' => 'deposit_card', 'name' => 'Card payment received before completion', 'debit' => '1021', 'credit' => '2110'],
+        ['event' => 'deposit_ewallet', 'name' => 'E-wallet payment received before completion', 'debit' => '1020', 'credit' => '2110'],
+        ['event' => 'deposit_opening', 'name' => 'Deposit carried in at go-live', 'debit' => '3300', 'credit' => '2110'],
         ['event' => 'sale_product_retail', 'name' => 'Retail product sale', 'debit' => '1100', 'credit' => '4000'],
         ['event' => 'sale_product_wholesale', 'name' => 'Wholesale product sale', 'debit' => '1100', 'credit' => '4005'],
-        ['event' => 'sale_service', 'name' => 'Service sale', 'debit' => '1100', 'credit' => '4010'],
-        ['event' => 'sale_discount', 'name' => 'Sales discount', 'debit' => '4100', 'credit' => '1100'],
-        ['event' => 'sale_senior_pwd_discount', 'name' => 'Senior citizen / PWD discount', 'debit' => '4110', 'credit' => '1100'],
+        ['event' => 'sale_service', 'name' => 'Service sale', 'debit' => '1100', 'credit' => '4190'],
+        ['event' => 'sale_discount', 'name' => 'Sales discount', 'debit' => '4302', 'credit' => '1100'],
+        ['event' => 'sale_senior_pwd_discount', 'name' => 'Senior citizen / PWD discount', 'debit' => '4300', 'credit' => '1100'],
         ['event' => 'output_vat', 'name' => 'Output VAT on sales', 'debit' => '1100', 'credit' => '2100'],
-        ['event' => 'deposit_applied', 'name' => 'Deposit applied to the completed sale', 'debit' => '2300', 'credit' => '1100'],
-        ['event' => 'intercompany_collected', 'name' => 'Deposit collected for a related entity\'s sale', 'debit' => '2300', 'credit' => '2600'],
-        ['event' => 'intercompany_billed', 'name' => 'Sale settled by the collecting entity', 'debit' => '1400', 'credit' => '1100'],
-        ['event' => 'cogs', 'name' => 'Cost of goods sold', 'debit' => '5000', 'credit' => '1200'],
-        ['event' => 'inventory_receipt', 'name' => 'Supplier delivery received', 'debit' => '1200', 'credit' => '2210'],
-        ['event' => 'inventory_return', 'name' => 'Stock returned to supplier', 'debit' => '2210', 'credit' => '1200'],
-        ['event' => 'inventory_writeoff', 'name' => 'Defective / expired stock written off', 'debit' => '5010', 'credit' => '1200'],
+        ['event' => 'deposit_applied', 'name' => 'Deposit applied to the completed sale', 'debit' => '2110', 'credit' => '1100'],
+        ['event' => 'intercompany_collected', 'name' => 'Deposit collected for a related entity\'s sale', 'debit' => '2110', 'credit' => '2230'],
+        ['event' => 'intercompany_billed', 'name' => 'Sale settled by the collecting entity', 'debit' => '1120', 'credit' => '1100'],
+        ['event' => 'cogs', 'name' => 'Cost of goods sold', 'debit' => '5000', 'credit' => '1209'],
+        ['event' => 'inventory_receipt', 'name' => 'Supplier delivery received', 'debit' => '1209', 'credit' => '2011'],
+        ['event' => 'inventory_return', 'name' => 'Stock returned to supplier', 'debit' => '2011', 'credit' => '1209'],
+        ['event' => 'inventory_writeoff', 'name' => 'Defective / expired stock written off', 'debit' => '5040', 'credit' => '1209'],
     ];
 
     /** Rules from the database-driven sync that the API sync no longer uses. */
@@ -158,7 +155,7 @@ class ChartOfAccounts
         $types = self::accountTypes();
         $names = self::ENTITY_NAMES[$entity->code] ?? [];
 
-        foreach (self::ACCOUNTS as $definition) {
+        foreach ([...WorkbookChart::definitions($entity->code), ...self::SUPPLEMENTAL] as $definition) {
             $name = $names[$definition['code']] ?? $definition['name'];
 
             $account = Account::withoutGlobalScope('entity')->firstOrCreate(
@@ -167,7 +164,7 @@ class ChartOfAccounts
                     'name' => $name,
                     'account_type_id' => $types[$definition['type']]->id,
                     'is_postable' => true,
-                    'is_active' => true,
+                    'is_active' => $definition['active'] ?? true,
                     'cash_flow_section' => $definition['cash_flow_section'] ?? null,
                     'description' => $definition['description'] ?? null,
                 ]
@@ -237,11 +234,16 @@ class ChartOfAccounts
         $ledgerId = $isHolder ? ($bank->gl_account_id ?: $link?->gl_account_id) : $link?->gl_account_id;
         $account = $ledgerId ? Account::withoutGlobalScope('entity')->where('entity_id', $entityId)->find($ledgerId) : null;
 
+        if (! $account && preg_match('/^BANK([1-5])$/', $bank->code, $match)) {
+            $account = Account::withoutGlobalScope('entity')->where('entity_id', $entityId)
+                ->where('is_active', true)->where('code', $match[1] === '5' ? '1010' : '101'.$match[1])->first();
+        }
+
         if (! $account) {
-            $parent = Account::withoutGlobalScope('entity')->where('entity_id', $entityId)->where('code', '1010')->first();
+            $parent = Account::withoutGlobalScope('entity')->where('entity_id', $entityId)->where('code', '1010')->where('is_active', true)->first();
             $taken = Account::withTrashed()->withoutGlobalScope('entity')->where('entity_id', $entityId)->pluck('code')->all();
 
-            $code = collect(range(1011, 1019))->map(fn (int $c) => (string) $c)->first(fn (string $c) => ! in_array($c, $taken, true))
+            $code = collect(range(1016, 1019))->map(fn (int $c) => (string) $c)->first(fn (string $c) => ! in_array($c, $taken, true))
                 ?? '1010-'.$bank->id;
 
             $account = Account::withoutGlobalScope('entity')->create([

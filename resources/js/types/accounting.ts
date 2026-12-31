@@ -174,6 +174,7 @@ export type AccountType = {
 };
 
 export type Account = {
+    workbook?: { group: string; normal: string; detail: string; reports: string[] };
     id: number;
     code: string;
     name: string;

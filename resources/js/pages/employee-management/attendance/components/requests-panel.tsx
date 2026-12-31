@@ -1,3 +1,4 @@
+import { ReopenRequest } from '../../requests/components/reopen-request';
 import { useConfirm } from '@/components/confirm-dialog';
 import { DataTable } from '@/components/data-table';
 import { PersonAvatar } from '@/components/person-avatar';
@@ -296,9 +297,14 @@ export function RequestsPanel({ requests, counts, companies, filters, perspectiv
                         </Button>
                     </div>
                 ) : (
-                    <Badge variant="outline" className={TONE[st.tone]} title={reviewed}>
-                        {st.label}
-                    </Badge>
+                    <div>
+                        <Badge variant="outline" className={TONE[st.tone]} title={reviewed}>
+                            {st.label}
+                        </Badge>
+                        {canReviewRequests && r.status === 'rejected' && (
+                            <ReopenRequest source="attendance" id={r.id} employeeId={r.employee_id} label="Undo rejection" />
+                        )}
+                    </div>
                 );
             },
         },

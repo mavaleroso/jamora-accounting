@@ -783,6 +783,48 @@ class LeaveService
         });
     }
 
+    /** Called with the declined request and employee locked in the reopen transaction. */
+    public function reopen(LeaveRequest $request, User $admin): void
+    {
+        if (LeaveRequest::withoutEntityScope()->where('employee_id', $request->employee_id)
+            ->whereIn('status', [LeaveRequest::STATUS_PENDING, LeaveRequest::STATUS_APPROVED])
+            ->whereDate('start_date', '<=', $request->end_date)->whereDate('end_date', '>=', $request->start_date)->exists()) {
+            throw ValidationException::withMessages(['status' => 'Another pending or approved leave overlaps these dates.']);
+        }
+
+        $type = $request->type ?? $this->resolveLeaveType($request->leave_type_id, $request->leave_type);
+        if ($type->balance_tracked) {
+            $year = $request->start_date->year;
+            $days = (float) $request->days_count;
+            $balance = $this->getOrCreateBalance($request->employee, $type, $year);
+            $balance = LeaveBalance::withoutEntityScope()->lockForUpdate()->findOrFail($balance->id);
+            if ($balance->available < $days) {
+                throw ValidationException::withMessages(['status' => 'Insufficient leave credits to reopen this request.']);
+            }
+
+            $balance->increment('reserved', $days);
+            LeaveLedgerEntry::create([
+                'entity_id' => $request->entity_id,
+                'employee_id' => $request->employee_id,
+                'leave_type_id' => $type->id,
+                'leave_request_id' => $request->id,
+                'year' => $year,
+                'action' => 'reserve',
+                'days' => $days,
+                'available_after' => $balance->available,
+                'remarks' => 'Reopened declined leave request.',
+                'user_id' => $admin->id,
+            ]);
+        }
+
+        $request->update([
+            'status' => LeaveRequest::STATUS_PENDING,
+            'approved_by' => null,
+            'approved_at' => null,
+            'rejection_reason' => null,
+        ]);
+    }
+
     /**
      * Cancel an active or pending leave request. Restores credits and detaches DTR entries.
      */

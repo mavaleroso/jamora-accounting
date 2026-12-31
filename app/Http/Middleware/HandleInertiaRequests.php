@@ -35,6 +35,7 @@ class HandleInertiaRequests extends Middleware
 
         return [
             ...parent::share($request),
+            'canTransfers' => $request->user()?->can('clinic.view'),
             'name' => config('app.name'),
             'auth' => [
                 'user' => $user ? array_merge(

@@ -16,6 +16,7 @@ use App\Models\InvoicePayment;
 use App\Models\InvoiceReceivable;
 use App\Models\JournalEntry;
 use App\Models\JournalEntryLine;
+use App\Services\Optical\ClinicValuation;
 use App\Support\EntityContext;
 use App\Support\WithholdingTax;
 use Illuminate\Support\Carbon;
@@ -154,7 +155,19 @@ class OperationalReportService
             ->get()
             ->keyBy(fn ($r) => substr((string) $r->invoice_date, 0, 10));
 
-        $rows = $byDay->map(function ($r, string $day) use ($products) {
+        if (! $branchId && app(EntityContext::class)->current()?->code === 'JAM_OPTICUS') {
+            foreach ($this->wholesaleTransfers($from, $to) as $transfer) {
+                $date = $transfer['date'];
+                $day = $byDay->get($date) ?? (object) ['invoices' => 0, 'gross' => 0, 'discounts' => 0, 'net' => 0, 'vat' => 0];
+                $day->invoices++;
+                $day->gross += $transfer['total_due'];
+                $day->net += $transfer['total_due'];
+                $day->vat += $transfer['output_vat'];
+                $byDay->put($date, $day);
+                $products->put($date, (object) ['products' => ($products[$date]->products ?? 0) + $transfer['total_due']]);
+            }
+        }
+        $rows = $byDay->sortKeys()->map(function ($r, string $day) use ($products) {
             $net = round((float) $r->net, 2);
             $productNet = round((float) ($products[$day]->products ?? 0), 2);
 
@@ -199,6 +212,31 @@ class OperationalReportService
     /**
      * Section 9: Sales register with VATable sales, VAT-exempt sales, discounts and output VAT.
      */
+    private function wholesaleTransfers(string $from, string $to): array
+    {
+        $rows = [];
+        foreach (DB::table('clinic_inbox')->whereNotNull('wholesale_reference')->where('status', 'posted')->cursor() as $record) {
+            $event = json_decode($record->payload, true, flags: JSON_THROW_ON_ERROR);
+            $date = substr($event['occurred_at'], 0, 10);
+            if ($date < $from || $date > $to) {
+                continue;
+            }
+            $net = 0;
+            foreach ($event['lines'] as $line) {
+                $net += ClinicValuation::net($line['unit_cents']) * $line['quantity'];
+            }
+            $rows[] = [
+                'date' => $date, 'branch' => 'JAM Opticus', 'invoice_no' => $record->wholesale_reference,
+                'job_slip_no' => $event['slip'], 'patient' => 'A. Jamora Optical', 'payers' => '',
+                'vatable_sales' => $net / 100, 'vat_exempt_sales' => 0, 'discounts' => 0,
+                'output_vat' => ($event['delta_cents'] - $net) / 100, 'total_due' => $event['delta_cents'] / 100,
+                'input_eligible' => (bool) $record->input_vat,
+            ];
+        }
+
+        return $rows;
+    }
+
     protected function salesRegister(string $from, string $to, ?int $branchId = null): array
     {
         $invoices = Invoice::query()
@@ -240,6 +278,11 @@ class OperationalReportService
                 'total_due' => round((float) $i->total_amount, 2),
             ];
         })->values()->all();
+
+        if (! $branchId && app(EntityContext::class)->current()?->code === 'JAM_OPTICUS') {
+            $rows = array_merge($rows, $this->wholesaleTransfers($from, $to));
+            usort($rows, fn ($a, $b) => $a['date'] <=> $b['date']);
+        }
 
         $totals = $this->sum($rows, ['vatable_sales', 'vat_exempt_sales', 'discounts', 'output_vat', 'total_due']);
 
@@ -294,6 +337,10 @@ class OperationalReportService
             $vatExempt = (float) $i->vat_exempt_sales > 0 ? round((float) $i->vat_exempt_sales, 2) : round((float) $i->subtotal, 2);
             $discount = (float) $i->senior_pwd_discount_total > 0 ? round((float) $i->senior_pwd_discount_total, 2) : round((float) $i->discount_amount, 2);
             $netDue = round($vatExempt - $discount, 2);
+            if ($i->lines->contains(fn ($line) => isset($line->pricing_cents['category']))) {
+                $discount = (float) $i->senior_pwd_discount_total;
+                $netDue = (float) $i->total_amount;
+            }
 
             return [
                 'date' => $i->invoice_date?->toDateString(),
@@ -369,6 +416,24 @@ class OperationalReportService
             ->groupBy('month')
             ->get()
             ->keyBy('month');
+
+        $company = app(EntityContext::class)->current()?->code;
+        if (! $branchId && in_array($company, ['JAM_OPTICUS', 'A_JAMORA'], true)) {
+            foreach ($this->wholesaleTransfers($from, $to) as $transfer) {
+                $key = substr($transfer['date'], 0, 7);
+                if ($company === 'JAM_OPTICUS') {
+                    $row = $sales->get($key) ?? (object) ['vatable' => 0, 'output_vat' => 0];
+                    $row->vatable += $transfer['vatable_sales'];
+                    $row->output_vat += $transfer['output_vat'];
+                    $sales->put($key, $row);
+                } elseif ($transfer['input_eligible']) {
+                    $row = $purchases->get($key) ?? (object) ['vatable_purchases' => 0, 'input_vat' => 0];
+                    $row->vatable_purchases += $transfer['vatable_sales'];
+                    $row->input_vat += $transfer['output_vat'];
+                    $purchases->put($key, $row);
+                }
+            }
+        }
 
         $months = $sales->keys()->merge($purchases->keys())->unique()->sort()->values();
         $rows = $months->map(function (string $m) use ($sales, $purchases) {
@@ -585,13 +650,13 @@ class OperationalReportService
         ])->all();
 
         $totals = $this->sum($rows, ['sold_qty', 'cogs', 'uncosted', 'written_off_qty', 'written_off']);
-        $ledgerCogs = $this->ledgerMovement('5000', $from, $to, $branchId);
-        $ledgerLosses = $this->ledgerMovement('5010', $from, $to, $branchId);
+        $ledgerCogs = array_sum(array_map(fn ($code) => $this->ledgerMovement($code, $from, $to, $branchId), ['5000', '5010', '5011', '5012', '5013']));
+        $ledgerLosses = $this->ledgerMovement('5040', $from, $to, $branchId);
 
         return [
             'summary' => [
-                ['label' => 'Cost of goods sold (ledger 5000)', 'value' => $ledgerCogs, 'format' => 'currency'],
-                ['label' => 'Write-offs (ledger 5010)', 'value' => $ledgerLosses, 'format' => 'currency'],
+                ['label' => 'Cost of goods sold (5000, 5010–5013)', 'value' => $ledgerCogs, 'format' => 'currency'],
+                ['label' => 'Write-offs (ledger 5040)', 'value' => $ledgerLosses, 'format' => 'currency'],
                 ['label' => 'Items sold', 'value' => $totals['sold_qty'], 'format' => 'number'],
                 ['label' => 'Sold without a cost', 'value' => $totals['uncosted'], 'format' => 'number'],
             ],
@@ -817,6 +882,19 @@ class OperationalReportService
             'balance_due' => round((float) $r->balance_due, 2),
         ])->values()->all();
 
+        if (! $branchId) {
+            foreach (ClinicTradeBalances::documents('ar', $to) as $doc) {
+                if ($doc['doc_date'] < $from || ($partnerId && $doc['party_id'] !== $partnerId)) {
+                    continue;
+                }
+                $rows[] = [
+                    'date' => $doc['doc_date'], 'branch' => $doc['branch'], 'customer_payer' => $doc['party_name'],
+                    'role' => 'Customer', 'invoice_no' => $doc['external_ref'] ?: $doc['number'], 'patient' => $doc['number'],
+                    'amount_billed' => $doc['total'], 'amount_paid' => $doc['paid_as_of'],
+                    'balance_due' => round($doc['total'] - $doc['paid_as_of'], 2),
+                ];
+            }
+        }
         $totals = $this->sum($rows, ['amount_billed', 'amount_paid', 'balance_due']);
 
         return [
@@ -886,12 +964,12 @@ class OperationalReportService
             ->all();
 
         $totals = $this->sum($rows, ['amount', 'applied', 'outstanding']);
-        $liability = $this->ledgerBalance('2300', $asOf);
+        $liability = $this->ledgerBalance('2110', $asOf);
 
         return [
             'summary' => [
                 ['label' => 'Deposits held', 'value' => $totals['outstanding'], 'format' => 'currency'],
-                ['label' => 'Customer Deposits ledger (2300)', 'value' => $liability, 'format' => 'currency'],
+                ['label' => 'Customer Deposits ledger (2110)', 'value' => $liability, 'format' => 'currency'],
                 ['label' => 'Open deposits', 'value' => count($rows), 'format' => 'number'],
                 ['label' => 'Older than 30 days', 'value' => collect($rows)->where('age_days', '>', 30)->sum('outstanding'), 'format' => 'currency'],
             ],
@@ -910,7 +988,7 @@ class OperationalReportService
             'totals' => ['date' => 'Total', 'customer' => '', 'reference' => '', 'method' => '', 'source' => '', ...$totals, 'age_days' => null],
             'notes' => array_values(array_filter([
                 abs($liability - $totals['outstanding']) >= 0.01
-                    ? 'The 2300 ledger balance differs from the deposits held by '.number_format($liability - $totals['outstanding'], 2).' (e.g. deposits carried in through opening balances or manual journals).'
+                    ? 'The 2110 ledger balance differs from the deposits held by '.number_format($liability - $totals['outstanding'], 2).' (e.g. deposits carried in through opening balances or manual journals).'
                     : null,
             ])),
         ];

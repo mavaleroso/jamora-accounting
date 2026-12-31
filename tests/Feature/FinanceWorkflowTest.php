@@ -95,9 +95,10 @@ test('confirming books AR, discounts, product vs service revenue and output VAT 
         ->and((float) lineFor($entry, '1100')->debit)->toBe(3200.0)
         // Statutory senior/PWD discounts are booked apart from ordinary sales discounts,
         // and VAT-exempt sales post to 4020 Sales, VAT-Exempt (PDF Section 3.5 Example B).
-        ->and((float) lineFor($entry, '4110')->debit)->toBe(800.0)
-        ->and(lineFor($entry, '4100'))->toBeNull()
-        ->and((float) lineFor($entry, '4020')->credit)->toBe(4000.0)
+        ->and((float) lineFor($entry, '4300')->debit)->toBe(800.0)
+        ->and(lineFor($entry, '4302'))->toBeNull()
+        ->and((float) lineFor($entry, '4090')->credit)->toBe(3000.0)
+        ->and((float) lineFor($entry, '4100')->credit)->toBe(1000.0)
         ->and(lineFor($entry, '2100'))->toBeNull();
 });
 
@@ -138,8 +139,8 @@ test('deposits are booked as a liability and applied to the invoice', function (
 
     $deposit = CustomerDeposit::firstOrFail();
     $entry = JournalEntry::with('lines.account')->find($deposit->journal_entry_id);
-    expect((float) lineFor($entry, '2300')->credit)->toBe(1000.0)
-        ->and((float) lineFor($entry, '1030')->debit)->toBe(1000.0);
+    expect((float) lineFor($entry, '2110')->credit)->toBe(1000.0)
+        ->and((float) lineFor($entry, '1020')->debit)->toBe(1000.0);
 
     $invoice = makeInvoice();
     app(InvoiceService::class)->confirm($invoice, $this->user->id);
@@ -174,7 +175,7 @@ test('billing pages render', function () {
 
 test('VAT-inclusive bills debit net expense and input VAT, and payments hit the chosen bank', function () {
     $vendor = Vendor::create(['entity_id' => $this->entity->id, 'code' => 'V-001', 'name' => 'Essilor PH', 'is_active' => true]);
-    $rent = Account::where('code', '6100')->firstOrFail();
+    $rent = Account::where('code', '5300')->firstOrFail();
 
     $this->actingAs($this->user)->post('/ap/bills', [
         'vendor_id' => $vendor->id, 'bill_no' => 'BILL-1', 'vendor_invoice_no' => 'ES-77', 'bill_date' => now()->toDateString(),
@@ -194,8 +195,8 @@ test('VAT-inclusive bills debit net expense and input VAT, and payments hit the 
 
     $this->actingAs($this->user)->post("/ap/bills/{$bill->id}/post")->assertSessionHasNoErrors();
     $entry = JournalEntry::with('lines.account')->find($bill->fresh()->journal_entry_id);
-    expect((float) lineFor($entry, '6100')->debit)->toBe(10000.0)
-        ->and((float) lineFor($entry, '1300')->debit)->toBe(1200.0)
+    expect((float) lineFor($entry, '5300')->debit)->toBe(10000.0)
+        ->and((float) lineFor($entry, '1310')->debit)->toBe(1200.0)
         ->and((float) lineFor($entry, '2000')->credit)->toBe(11200.0);
 
     $this->actingAs($this->user)->post("/ap/bills/{$bill->id}/pay", [
@@ -215,7 +216,7 @@ test('VAT-inclusive bills debit net expense and input VAT, and payments hit the 
 test('expanded withholding tax is withheld from the supplier and reported for the 2307', function () {
     $this->user->givePermissionTo(Permission::findOrCreate('reports.vat-summary.view', 'web'));
     $vendor = Vendor::create(['entity_id' => $this->entity->id, 'code' => 'V-002', 'name' => 'Lessor Inc.', 'tin' => '123-456-789-000', 'is_active' => true]);
-    $rent = Account::where('code', '6100')->firstOrFail();
+    $rent = Account::where('code', '5300')->firstOrFail();
     $wc100 = TaxCode::where('code', 'WC100')->firstOrFail();
     expect($wc100->type)->toBe('ewt')->and((float) $wc100->rate)->toBe(0.05);
 
@@ -233,10 +234,10 @@ test('expanded withholding tax is withheld from the supplier and reported for th
 
     $this->actingAs($this->user)->post("/ap/bills/{$bill->id}/post")->assertSessionHasNoErrors();
     $entry = JournalEntry::with('lines.account')->find($bill->fresh()->journal_entry_id);
-    expect((float) lineFor($entry, '6100')->debit)->toBe(10000.0)
-        ->and((float) lineFor($entry, '1300')->debit)->toBe(1200.0)
+    expect((float) lineFor($entry, '5300')->debit)->toBe(10000.0)
+        ->and((float) lineFor($entry, '1310')->debit)->toBe(1200.0)
         ->and((float) lineFor($entry, '2000')->credit)->toBe(10700.0)
-        ->and((float) lineFor($entry, '2435')->credit)->toBe(500.0);
+        ->and((float) lineFor($entry, '2201')->credit)->toBe(500.0);
 
     // Paying the net settles the bill; paying more than the net is refused.
     $this->actingAs($this->user)->post("/ap/bills/{$bill->id}/pay", [
@@ -318,8 +319,8 @@ test('general ledger carries the balance forward from before the period', functi
     $this->user->givePermissionTo(Permission::findOrCreate('reports.general-ledger.view', 'web'));
     $poster = app(JournalPostingService::class);
     $gj = Journal::where('code', 'GJ')->firstOrFail();
-    $rent = Account::where('code', '6100')->firstOrFail();
-    $accrued = Account::where('code', '2200')->firstOrFail();
+    $rent = Account::where('code', '5300')->firstOrFail();
+    $accrued = Account::where('code', '2010')->firstOrFail();
 
     foreach ([[now()->startOfMonth()->subDays(5), 1000], [now()->startOfMonth()->addDay(), 250]] as [$date, $amount]) {
         $entry = $poster->create(['journal_id' => $gj->id, 'entry_date' => $date->toDateString(), 'memo' => 'Rent accrual'], [
@@ -341,8 +342,8 @@ test('general ledger carries the balance forward from before the period', functi
 
 test('manual journals reject cash and bank accounts', function () {
     $this->user->givePermissionTo(Permission::findOrCreate('journals.create', 'web'));
-    $cash = Account::where('code', '1000')->firstOrFail();
-    $rent = Account::where('code', '6100')->firstOrFail();
+    $cash = Account::where('code', '1002')->firstOrFail();
+    $rent = Account::where('code', '5300')->firstOrFail();
 
     $this->actingAs($this->user)->post('/accounting/journal-entries', [
         'journal_id' => Journal::where('code', 'GJ')->value('id'),
@@ -355,7 +356,7 @@ test('manual journals reject cash and bank accounts', function () {
 });
 
 test('direct cash payments post a balanced entry and appear in the cash book', function () {
-    $utilities = Account::where('code', '6200')->firstOrFail();
+    $utilities = Account::where('code', '5304')->firstOrFail();
 
     $this->actingAs($this->user)->post('/accounting/cash-bank-records', [
         'kind' => 'payment', 'payment_method' => 'cash', 'counter_account_id' => $utilities->id,
@@ -363,8 +364,8 @@ test('direct cash payments post a balanced entry and appear in the cash book', f
     ])->assertSessionHasNoErrors();
 
     $entry = JournalEntry::with('lines.account')->where('source_type', 'cash_payment')->firstOrFail();
-    expect((float) lineFor($entry, '6200')->debit)->toBe(850.0)
-        ->and((float) lineFor($entry, '1000')->credit)->toBe(850.0);
+    expect((float) lineFor($entry, '5304')->debit)->toBe(850.0)
+        ->and((float) lineFor($entry, '1002')->credit)->toBe(850.0);
 
     // Customer receivables cannot be settled from the cash book.
     $this->actingAs($this->user)->post('/accounting/cash-bank-records', [
@@ -401,14 +402,14 @@ test('AR aging uses five buckets and ignores payments after the as-of date', fun
 
 test('each bank account has its own ledger account and belongs to one entity only', function () {
     $ledger = Account::query()->findOrFail($this->bank->gl_account_id);
-    expect($ledger->code)->toBe('1011')
-        ->and($ledger->parent->code)->toBe('1010')
+    expect($ledger->code)->toBe('1016')
+        ->and($ledger->parent_id)->toBeNull()
         ->and($ledger->entity_id)->toBe($this->entity->id);
 
     // Another entity's bank account cannot be used here.
     $other = Entity::create(['code' => 'AJO', 'name' => 'A. Jamora Optical', 'is_active' => true]);
     $theirs = BankAccount::withoutGlobalScope('entity')->create(['entity_id' => $other->id, 'code' => 'BPI-AJO', 'name' => 'A. Jamora Operating', 'bank_name' => 'BPI', 'is_active' => true]);
-    $revenue = Account::where('code', '4010')->firstOrFail();
+    $revenue = Account::where('code', '4190')->firstOrFail();
 
     $this->actingAs($this->user)->post('/accounting/cash-bank-records', [
         'kind' => 'receipt', 'payment_method' => 'bank_transfer', 'bank_account_id' => $theirs->id, 'counter_account_id' => $revenue->id,
@@ -421,7 +422,7 @@ test('each bank account has its own ledger account and belongs to one entity onl
 
     // A new account gets its own Cash in Bank sub-account.
     $this->actingAs($this->user)->post('/banks/accounts', ['code' => 'BPI-2', 'name' => 'Collections', 'bank_name' => 'BPI', 'is_active' => true])->assertSessionHasNoErrors();
-    expect(BankAccount::where('code', 'BPI-2')->firstOrFail()->glAccount->code)->toBe('1012');
+    expect(BankAccount::where('code', 'BPI-2')->firstOrFail()->glAccount->code)->toBe('1017');
 });
 
 test('fund transfers deposit card settlements to the bank net of the merchant fee', function () {
@@ -434,9 +435,9 @@ test('fund transfers deposit card settlements to the bank net of the merchant fe
     $line = BankTransaction::where('source_type', 'fund_transfer')->sole();
 
     expect($entry->status)->toBe('posted')
-        ->and((float) lineFor($entry, '1011')->debit)->toBe(9750.0)
-        ->and((float) lineFor($entry, '6600')->debit)->toBe(250.0)
-        ->and((float) lineFor($entry, '1020')->credit)->toBe(10000.0)
+        ->and((float) lineFor($entry, '1016')->debit)->toBe(9750.0)
+        ->and((float) lineFor($entry, '5381')->debit)->toBe(250.0)
+        ->and((float) lineFor($entry, '1021')->credit)->toBe(10000.0)
         ->and($line->direction)->toBe('in')
         ->and((float) $line->amount)->toBe(9750.0);
 

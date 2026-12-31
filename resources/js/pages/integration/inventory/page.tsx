@@ -138,7 +138,7 @@ export default function InventoryPage({ movements, filters, movementTypes, isSto
                         description={stock ? `${stock.on_hand_total.toLocaleString()} items on hand at decoded cost` : 'Not available'}
                     />
                     <StatCard
-                        title="Inventory ledger (1200)"
+                        title="Inventory ledger (1200–1204, 1209)"
                         value={formatPhpCurrency(kpis.ledgerValue)}
                         icon={ScaleIcon}
                         description="Posted balance"
@@ -355,7 +355,7 @@ export default function InventoryPage({ movements, filters, movementTypes, isSto
                                             <span className="font-mono tabular-nums">{formatAmount(stock.value_total)}</span>
                                         </div>
                                         <div className="flex justify-between">
-                                            <span>Inventory ledger (1200)</span>
+                                            <span>Inventory ledger (1200–1204, 1209)</span>
                                             <span className="font-mono tabular-nums">{formatAmount(kpis.ledgerValue)}</span>
                                         </div>
                                         <div className="flex justify-between font-semibold">
@@ -371,7 +371,7 @@ export default function InventoryPage({ movements, filters, movementTypes, isSto
                                         </p>
                                         <p>
                                             Book the agreed opening inventory or an adjustment as a non-cash journal against Opening Balance Equity
-                                            (3900) or Inventory Losses (5010).
+                                            (3300) or Inventory Losses (5040).
                                         </p>
                                     </div>
                                 </div>

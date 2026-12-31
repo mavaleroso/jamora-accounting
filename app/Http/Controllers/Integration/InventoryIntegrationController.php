@@ -143,14 +143,11 @@ class InventoryIntegrationController extends Controller
     /** Posted balance of the Inventory account (1200) of the current entity. */
     protected function inventoryLedgerBalance(): float
     {
-        $account = Account::query()->where('code', '1200')->first();
-        if (! $account) {
-            return 0.0;
-        }
+        $accounts = Account::query()->whereIn('code', ['1200','1201','1202','1203','1204','1209'])->pluck('id');
 
         return round((float) JournalEntryLine::query()
             ->join('journal_entries', 'journal_entries.id', '=', 'journal_entry_lines.journal_entry_id')
-            ->where('journal_entry_lines.account_id', $account->id)
+            ->whereIn('journal_entry_lines.account_id', $accounts)
             ->whereIn('journal_entries.status', ['posted', 'void'])
             ->whereNull('journal_entries.deleted_at')
             ->sum(DB::raw('journal_entry_lines.debit - journal_entry_lines.credit')), 2);

@@ -30,18 +30,18 @@ class CashMovementService
 
     /** Cash-side holding accounts a fund transfer or daily closing can move money out of (besides a bank account). */
     public const CLEARING_SOURCES = [
-        'cash_on_hand' => '1000',
+        'cash_on_hand' => '1002',
         'cheques_on_hand' => '1015',
-        'pdc_on_hand' => '1016',
-        'card_clearing' => '1020',
-        'ewallet_clearing' => '1030',
+        'pdc_on_hand' => '1022',
+        'card_clearing' => '1021',
+        'ewallet_clearing' => '1020',
     ];
 
     /** Bank and merchant fees deducted from card / e-wallet settlements. */
-    public const BANK_FEES_ACCOUNT = '6600';
+    public const BANK_FEES_ACCOUNT = '5381';
 
     /** Creditable withholding tax deducted by card acquirers or payers (BIR 2307). */
-    public const CWT_ACCOUNT = '1310';
+    public const CWT_ACCOUNT = '1320';
 
     public function __construct(protected JournalPostingService $journalPostingService) {}
 
@@ -59,7 +59,7 @@ class CashMovementService
 
         if (! $allowCrossEntity && $entityId && ! $bank->allowsEntity((int) $entityId)) {
             throw ValidationException::withMessages([
-                'bank_account_id' => 'This bank account belongs to another company.',
+                'bank_account_id' => 'This bank account is not shared with this company.',
             ]);
         }
 
@@ -87,15 +87,15 @@ class CashMovementService
 
         $code = match ($method) {
             'cheque', 'check' => '1015',
-            'pdc' => '1016',
-            'card' => '1020',
-            'gcash', 'e_wallet' => '1030',
-            'bank_transfer' => '1010',
-            default => '1000',
+            'pdc' => '1022',
+            'card' => '1021',
+            'gcash', 'e_wallet' => '1020',
+            'bank_transfer', 'bank' => throw ValidationException::withMessages(['bank_account_id' => 'Select the bank account for this transfer.']),
+            default => '1002',
         };
 
         return Account::query()->where('code', $code)->first()
-            ?? Account::query()->where('code', '1000')->firstOrFail();
+            ?? Account::query()->where('code', '1002')->firstOrFail();
     }
 
     /**
@@ -251,12 +251,13 @@ class CashMovementService
     public function cashAccountIds(): array
     {
         $codes = array_values(array_filter([
-            config('accounting.default_accounts.cash_on_hand', '1000'),
+            '1001', '1011', '1012', '1013', '1014',
+            config('accounting.default_accounts.cash_on_hand', '1002'),
             config('accounting.default_accounts.cash_in_bank', '1010'),
             config('accounting.default_accounts.cheques_on_hand', '1015'),
-            config('accounting.default_accounts.pdc_on_hand', '1016'),
-            config('accounting.default_accounts.card_clearing', '1020'),
-            config('accounting.default_accounts.ewallet_clearing', '1030'),
+            config('accounting.default_accounts.pdc_on_hand', '1022'),
+            config('accounting.default_accounts.card_clearing', '1021'),
+            config('accounting.default_accounts.ewallet_clearing', '1020'),
         ]));
 
         $bankGlIds = BankAccount::query()->withoutGlobalScope('entity')->whereNotNull('gl_account_id')->pluck('gl_account_id');

@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class InvoiceLine extends Model
 {
     protected $fillable = [
-        'invoice_id', 'line_no', 'line_type', 'inventory_item_id', 'optical_item_ref', 'description', 'quantity', 'unit_price',
+        'invoice_id', 'line_no', 'pricing_cents', 'line_type', 'inventory_item_id', 'optical_item_ref', 'description', 'quantity', 'unit_price',
         'discount_type', 'discount_rate', 'discount_amount', 'discount_reason', 'vat_code',
         'gross_sales', 'net_discount', 'net_sales', 'vat_amount', 'amount', 'unit_cost', 'tax_code_id', 'notes',
     ];
@@ -16,6 +16,7 @@ class InvoiceLine extends Model
     protected function casts(): array
     {
         return [
+            'pricing_cents' => 'array',
             'quantity' => 'decimal:4',
             'unit_price' => 'decimal:2',
             'discount_rate' => 'decimal:4',

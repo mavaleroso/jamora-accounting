@@ -72,7 +72,7 @@ class OpticalInvoiceWriter
                 'si_no' => $siNo,
                 'amount_paid' => round((float) $invoice->amount_paid, 2),
                 'payment_status' => $this->paymentStatus($invoice),
-                'release_at' => $releaseAt,
+                'release_at' => $releaseAt, 'clinic_revision' => $invoice->clinic_revision,
             ]);
 
             if (! $response->successful()) {

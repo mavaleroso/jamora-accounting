@@ -18,19 +18,20 @@ class IncomeStatementExport implements FromArray, WithHeadings
     {
         $rows = [];
 
-        $rows[] = ['Revenue', '', ''];
-        foreach ($this->data['revenue'] as $line) {
-            $rows[] = [$line['account_code'], $line['account_name'], $line['amount']];
+        foreach ($this->data['sections'] as $title => $lines) {
+            $rows[] = [$title, '', ''];
+            foreach ($lines as $line) {
+                $rows[] = [$line['account_code'], $line['account_name'], $line['amount']];
+            }
+            $rows[] = ['', 'Total '.strtolower($title), $this->data['section_totals'][$title]];
+            if ($title === 'Cost of goods sold') {
+                $rows[] = ['', 'Gross profit', $this->data['gross_profit']];
+            }
+            if ($title === 'Operating expenses') {
+                $rows[] = ['', 'Net operating income', $this->data['operating_income']];
+            }
+            $rows[] = ['', '', ''];
         }
-        $rows[] = ['', 'Total Revenue', $this->data['total_revenue']];
-        $rows[] = ['', '', ''];
-
-        $rows[] = ['Expenses', '', ''];
-        foreach ($this->data['expenses'] as $line) {
-            $rows[] = [$line['account_code'], $line['account_name'], $line['amount']];
-        }
-        $rows[] = ['', 'Total Expenses', $this->data['total_expenses']];
-        $rows[] = ['', '', ''];
         $rows[] = ['', 'Net Income', $this->data['net_income']];
 
         return $rows;

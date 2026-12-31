@@ -1,10 +1,10 @@
 <?php
 
 use App\Models\Account;
+use App\Models\AccountingPeriod;
 use App\Models\BankAccount;
 use App\Models\CollectionReceipt;
 use App\Models\CostCenter;
-use App\Models\DailyClosing;
 use App\Models\Entity;
 use App\Models\Invoice;
 use App\Models\Journal;
@@ -12,9 +12,11 @@ use App\Models\JournalEntry;
 use App\Models\Partner;
 use App\Models\User;
 use App\Services\Accounting\DailyClosingService;
+use App\Services\Accounting\FinancialStatementService;
 use App\Services\Billing\CollectionReceiptService;
 use App\Services\Billing\InvoiceService;
 use App\Services\Optical\OpticalSource;
+use App\Services\Optical\OpticalSyncService;
 use App\Services\Reports\AgingReportService;
 use App\Services\Reports\OperationalReportService;
 use App\Support\ChartOfAccounts;
@@ -22,6 +24,7 @@ use App\Support\EntityContext;
 use Database\Seeders\AccountingSetupSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Permission;
@@ -135,14 +138,14 @@ test('PDF Section 3.5 Example A: Regular discount of 10% on ₱5,600 tag price p
     $salesEntry = JournalEntry::findOrFail($invoice->journal_entry_id);
     $lines = entryLinesByCode($salesEntry);
     expect($lines['1100']['debit'])->toBe(5040.0)
-        ->and($lines['4100']['debit'])->toBe(500.0)
+        ->and($lines['4302']['debit'])->toBe(500.0)
         ->and($lines['4000']['credit'])->toBe(5000.0)
         ->and($lines['2100']['credit'])->toBe(540.0);
 
     // Collection Receipt entry created on release: Dr Cash on hand 5,040, Cr AR 5,040
     $receipt = CollectionReceipt::firstOrFail();
     $crLines = entryLinesByCode(JournalEntry::findOrFail($receipt->journal_entry_id));
-    expect($crLines['1000']['debit'])->toBe(5040.0)
+    expect($crLines['1002']['debit'])->toBe(5040.0)
         ->and($crLines['1100']['credit'])->toBe(5040.0);
 });
 
@@ -191,8 +194,8 @@ test('PDF Section 3.5 Example B: Senior citizen on ₱5,600 tag price removes VA
     $salesEntry = JournalEntry::findOrFail($invoice->journal_entry_id);
     $lines = entryLinesByCode($salesEntry);
     expect($lines['1100']['debit'])->toBe(4000.0)
-        ->and($lines['4110']['debit'])->toBe(1000.0)
-        ->and($lines['4020']['credit'])->toBe(5000.0)
+        ->and($lines['4300']['debit'])->toBe(1000.0)
+        ->and($lines['4090']['credit'])->toBe(5000.0)
         ->and(isset($lines['2100']))->toBeFalse();
 });
 
@@ -276,7 +279,7 @@ test('PDF Section 3.5 Example C & Section 4 YAKAP Collection with BIR 2307 Withh
     $crEntry = JournalEntry::findOrFail($yakapReceipt->journal_entry_id);
     $crLines = entryLinesByCode($crEntry);
     expect($crLines['1015']['debit'])->toBe(2450.0)
-        ->and($crLines['1310']['debit'])->toBe(50.0)
+        ->and($crLines['1320']['debit'])->toBe(50.0)
         ->and($crLines['1100']['credit'])->toBe(2500.0)
         ->and((float) $invoice->fresh()->balance_due)->toBe(0.0)
         ->and($invoice->fresh()->status)->toBe('paid')
@@ -320,7 +323,7 @@ test('PDF Section 5: PDC maturity, Daily Closing with Cash Short/Over, and Cross
     ], $this->user->id);
 
     $pdcEntry = entryLinesByCode(JournalEntry::findOrFail($pdcReceipt->journal_entry_id));
-    expect($pdcEntry['1016']['debit'])->toBe(2000.0)
+    expect($pdcEntry['1022']['debit'])->toBe(2000.0)
         ->and($pdcReceipt->cheque_status)->toBe('on_hand');
 
     // Mature the PDC -> moves from 1016 Post-Dated Cheques on Hand to 1015 Cheques on Hand
@@ -328,7 +331,7 @@ test('PDF Section 5: PDC maturity, Daily Closing with Cash Short/Over, and Cross
     $matLines = entryLinesByCode(JournalEntry::findOrFail($matured->matured_journal_entry_id));
     expect($matured->cheque_status)->toBe('matured')
         ->and($matLines['1015']['debit'])->toBe(2000.0)
-        ->and($matLines['1016']['credit'])->toBe(2000.0);
+        ->and($matLines['1022']['credit'])->toBe(2000.0);
 
     // Create a bank account owned by A. Jamora Optical (the second company) to test cross-company deposit (Section 9)
     $clinicBank = BankAccount::withoutGlobalScope('entity')->create([
@@ -373,8 +376,8 @@ test('PDF Section 5: PDC maturity, Daily Closing with Cash Short/Over, and Cross
 
     // Cash shortage entry: Dr 6450 Cash Short / Over 50, Cr 1000 Cash on Hand 50
     $shortEntry = entryLinesByCode(JournalEntry::findOrFail($closing->journal_entry_id));
-    expect($shortEntry['6450']['debit'])->toBe(50.0)
-        ->and($shortEntry['1000']['credit'])->toBe(50.0);
+    expect($shortEntry['5490']['debit'])->toBe(50.0)
+        ->and($shortEntry['1002']['credit'])->toBe(50.0);
 
     // Cross-company deposit entries:
     // In JAM Opticus: Dr 1400 Due from Related Entities 2,000, Cr 1015 Cheques on Hand 2,000
@@ -383,10 +386,10 @@ test('PDF Section 5: PDC maturity, Daily Closing with Cash Short/Over, and Cross
     $collectorDepositLines = entryLinesByCode(JournalEntry::withoutGlobalScope('entity')->findOrFail($crossDeposit->journal_entry_id));
     $ownerDepositLines = entryLinesByCode(JournalEntry::withoutGlobalScope('entity')->findOrFail($crossDeposit->intercompany_journal_entry_id));
 
-    expect($collectorDepositLines['1400']['debit'])->toBe(2000.0)
+    expect($collectorDepositLines['1120']['debit'])->toBe(2000.0)
         ->and($collectorDepositLines['1015']['credit'])->toBe(2000.0)
-        ->and($ownerDepositLines['1011']['debit'])->toBe(2000.0)
-        ->and($ownerDepositLines['2600']['credit'])->toBe(2000.0);
+        ->and($ownerDepositLines['1016']['debit'])->toBe(2000.0)
+        ->and($ownerDepositLines['2230']['credit'])->toBe(2000.0);
 });
 
 test('PDF Section 6, 7, 8 & 9: Journal attachments, Opening balances, Direct DB Job Slip lookup, and all new Reports', function () {
@@ -412,8 +415,8 @@ test('PDF Section 6, 7, 8 & 9: Journal attachments, Opening balances, Direct DB 
         ->assertJsonPath('order.items.0.product_label', 'Ray-Ban Frame');
 
     // 2. Manual Journal Entry with Customer/Payer on line & file attachment (Section 6)
-    $lossAccount = Account::where('code', '5010')->firstOrFail();
-    $invAccount = Account::where('code', '1200')->firstOrFail();
+    $lossAccount = Account::where('code', '5040')->firstOrFail();
+    $invAccount = Account::where('code', '1209')->firstOrFail();
 
     $this->actingAs($this->user)->post('/accounting/journal-entries', [
         'journal_id' => Journal::where('code', 'GJ')->value('id'),
@@ -460,9 +463,9 @@ test('PDF Section 6, 7, 8 & 9: Journal attachments, Opening balances, Direct DB 
     }
 });
 
-test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts to GL 1200, no_charge skips auto-COGS, discount threshold enforced, and per-branch financial statements', function () {
+test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts to GL 1200, no_charge skips auto-COGS, cashier discounts, and per-branch financial statements', function () {
     // 1. Optical sales & deposit auto-sync are disabled by default to prevent double-booking with Sales Invoices
-    expect(\App\Services\Optical\OpticalSyncService::enabledStreams())
+    expect(OpticalSyncService::enabledStreams())
         ->not->toContain('orders')
         ->not->toContain('payments')
         ->toContain('receipts')
@@ -479,7 +482,7 @@ test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts
         'groups' => [],
     ];
     app()->instance(OpticalSource::class, $fakeOptical);
-    \Illuminate\Support\Facades\Cache::forget('optical.stock-summary');
+    Cache::forget('optical.stock-summary');
 
     $this->actingAs($this->user)
         ->post('/accounting/opening-balances/inventory')
@@ -488,7 +491,7 @@ test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts
     $invOb = JournalEntry::where('source_type', 'opening_inventory')->firstOrFail();
     $obLines = entryLinesByCode($invOb);
     expect($obLines['1200']['debit'])->toBe(25000.0)
-        ->and($obLines['3900']['credit'])->toBe(25000.0);
+        ->and($obLines['3300']['credit'])->toBe(25000.0);
 
     // Duplicate opening inventory post is blocked
     $this->actingAs($this->user)
@@ -531,7 +534,7 @@ test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts
         'discount_type' => 'none',
     ]], $this->user->id))->toThrow(ValidationException::class);
 
-    // 4. Regular discount above 10% threshold cannot be confirmed by a staff user without journals.approve
+    // 4. Cashiers can confirm and collect discounted invoices without journal approval permissions.
     $cashier = User::factory()->create();
     $cashier->givePermissionTo(['billing.view', 'billing.manage', 'billing.collect']);
     $cashier->entities()->attach($this->entity->id, ['is_default' => true]);
@@ -540,6 +543,8 @@ test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts
         'cost_center_id' => $this->branch->id,
         'partner_id' => $this->patient->id,
         'invoice_no' => 'SI-DISC-25',
+        'amount_paid_today' => 4200,
+        'payment_method_today' => 'cash',
         'invoice_date' => now()->toDateString(),
         'post_immediately' => true,
     ], [[
@@ -552,12 +557,9 @@ test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts
         'discount_reason' => 'VIP 25% discount',
     ]], $cashier->id);
 
-    expect($bigDiscInv->status)->toBe('draft');
-    expect(fn () => app(InvoiceService::class)->confirm($bigDiscInv, $cashier->id))->toThrow(ValidationException::class);
-
-    // Owner with journals.approve CAN confirm it
-    $confirmed = app(InvoiceService::class)->confirm($bigDiscInv, $this->user->id);
-    expect($confirmed->status)->toBe('confirmed');
+    expect($bigDiscInv->status)->toBe('paid')
+        ->and((float) $bigDiscInv->amount_paid)->toBe(4200.0)
+        ->and((float) $bigDiscInv->vat_amount)->toBe(450.0);
 
     // 5. Per-branch filtering on Trial Balance, Income Statement, Balance Sheet, and General Ledger
     app(InvoiceService::class)->create([
@@ -574,13 +576,13 @@ test('Phase 1-3 Gaps: optical sales sync off by default, opening inventory posts
         'discount_type' => 'none',
     ]], $this->user->id);
 
-    $period = \App\Models\AccountingPeriod::query()
+    $period = AccountingPeriod::query()
         ->where('status', 'open')
         ->whereDate('start_date', '<=', now()->toDateString())
         ->whereDate('end_date', '>=', now()->toDateString())
         ->firstOrFail();
-    $smIs = app(\App\Services\Accounting\FinancialStatementService::class)->incomeStatement($period->id, $this->smBranch->id);
-    $allIs = app(\App\Services\Accounting\FinancialStatementService::class)->incomeStatement($period->id);
+    $smIs = app(FinancialStatementService::class)->incomeStatement($period->id, $this->smBranch->id);
+    $allIs = app(FinancialStatementService::class)->incomeStatement($period->id);
 
     expect($smIs['total_revenue'])->toBe(2000.0)
         ->and($allIs['total_revenue'])->toBeGreaterThan($smIs['total_revenue']);
@@ -613,4 +615,31 @@ it('normalizes empty string numeric and nullable invoice line fields to null or 
         ->and($line->getRawOriginal('notes'))->toBeNull()
         ->and((float) $line->getRawOriginal('unit_cost'))->toBe(0.0)
         ->and((float) $line->discount_amount)->toBe(0.15);
+});
+
+test('POS category references post PWD lenses and frames separately with the correct acquisition costs', function () {
+    $invoice = app(InvoiceService::class)->create([
+        'cost_center_id' => $this->branch->id,
+        'partner_id' => $this->patient->id,
+        'invoice_no' => 'SI-CATEGORIES',
+        'invoice_date' => now()->toDateString(),
+        'pricing_type' => 'retail',
+        'post_immediately' => true,
+        'is_senior_pwd' => true,
+        'senior_pwd_name' => 'Test patient',
+        'senior_pwd_id_no' => 'PWD-1',
+    ], [
+        ['line_type' => 'product', 'optical_item_ref' => 'opt:frame:F1', 'description' => 'Frame', 'quantity' => 1, 'unit_price' => 2240, 'unit_cost' => 800, 'discount_type' => 'senior_pwd', 'discount_reason' => 'PWD'],
+        ['line_type' => 'product', 'optical_item_ref' => 'opt:lens:L1', 'description' => 'Lens', 'quantity' => 1, 'unit_price' => 3360, 'unit_cost' => 950, 'discount_type' => 'senior_pwd', 'discount_reason' => 'PWD'],
+    ], $this->user->id);
+    $sales = entryLinesByCode(JournalEntry::findOrFail($invoice->journal_entry_id));
+    $cost = entryLinesByCode(JournalEntry::where('source_type', 'invoice_cogs')->sole());
+    expect($sales['4010']['credit'])->toBe(2000.0)
+        ->and($sales['4011']['credit'])->toBe(3000.0)
+        ->and($sales['4301']['debit'])->toBe(1000.0)
+        ->and($sales)->not->toHaveKeys(['4300', '2100'])
+        ->and($cost['5010']['debit'])->toBe(800.0)
+        ->and($cost['5011']['debit'])->toBe(950.0)
+        ->and($cost['1200']['credit'])->toBe(800.0)
+        ->and($cost['1201']['credit'])->toBe(950.0);
 });

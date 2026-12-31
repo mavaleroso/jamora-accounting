@@ -110,7 +110,7 @@ class BillService
         return DB::transaction(function () use ($bill, $userId) {
             $bill->loadMissing('lines');
             $ap = $this->account('2000');
-            $fallbackExpense = $this->account('6400');
+            $fallbackExpense = $this->account('5430');
             $journal = Journal::query()->where('code', 'PJ')->firstOrFail();
 
             // Spread the net amount across lines in proportion so inclusive-VAT bills debit net expense.
@@ -125,7 +125,7 @@ class BillService
                 $lines[] = ['account_id' => $line->account_id ?: $fallbackExpense->id, 'debit' => $amount, 'credit' => 0, 'memo' => $line->description];
             }
             if ((float) $bill->vat_amount > 0) {
-                $lines[] = ['account_id' => $this->account('1300')->id, 'debit' => (float) $bill->vat_amount, 'credit' => 0, 'memo' => 'Input VAT'];
+                $lines[] = ['account_id' => $this->account('1310')->id, 'debit' => (float) $bill->vat_amount, 'credit' => 0, 'memo' => 'Input VAT'];
             }
             $lines[] = ['account_id' => $ap->id, 'debit' => 0, 'credit' => $bill->netPayable(), 'memo' => 'AP '.$bill->bill_no];
             if ((float) $bill->ewt_amount > 0) {

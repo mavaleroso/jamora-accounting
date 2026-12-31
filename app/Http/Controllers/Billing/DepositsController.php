@@ -75,7 +75,7 @@ class DepositsController extends Controller
     }
 
     /**
-     * Receive a downpayment: Dr cash/bank, Cr Customer Deposits (2300).
+     * Receive a downpayment: Dr cash/bank, Cr Customer Deposits (2110).
      */
     public function store(Request $request): RedirectResponse
     {
@@ -96,8 +96,8 @@ class DepositsController extends Controller
 
         DB::transaction(function () use ($data, $bank, $request) {
             $userId = (int) $request->user()->id;
-            $liability = Account::query()->where('code', '2300')->first()
-                ?? throw ValidationException::withMessages(['amount' => 'Account 2300 Customer Deposits is missing from this entity.']);
+            $liability = Account::query()->where('code', '2110')->first()
+                ?? throw ValidationException::withMessages(['amount' => 'Account 2110 Customer Deposits is missing from this entity.']);
             $partner = Partner::query()->findOrFail($data['partner_id']);
 
             $deposit = CustomerDeposit::query()->create([

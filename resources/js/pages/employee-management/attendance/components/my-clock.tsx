@@ -96,7 +96,7 @@ export function MyClock({ myDay, branch, today, onRequestCorrection, onOpenReque
         if (!geo.canPunch) {
             toast.error(
                 geo.status === 'out_of_range'
-                    ? `You are ${geo.distance}m from ${branch.name}. Move within ${branch.geofence_radius}m to clock.`
+                    ? `You are ${geo.distance}m from ${geo.location.name}. Move within ${geo.location.geofence_radius}m to clock.`
                     : 'Turn on location access to clock in.',
             );
             return;
@@ -313,7 +313,7 @@ export function MyClock({ myDay, branch, today, onRequestCorrection, onOpenReque
                     )}
 
                     {/* Location */}
-                    <LocationRow geo={geo} branch={branch} />
+                    <LocationRow geo={geo} branch={geo.location} />
 
                     {/* Flexible mode selector / stepper */}
                     <div className="space-y-1.5">

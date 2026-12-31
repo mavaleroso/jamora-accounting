@@ -28,7 +28,7 @@ use Inertia\Response;
 class CashBankTransactionsController extends Controller
 {
     /** Accounts that must be settled through their own documents, never a direct cash entry. */
-    protected const DOCUMENT_CONTROLLED = ['1100', '2000', '2300'];
+    protected const DOCUMENT_CONTROLLED = ['1100', '2000', '2110'];
 
     public function __construct(
         protected CashMovementService $cash,

@@ -255,8 +255,7 @@ class AttendanceController extends Controller
             'accomplishments' => $self && $view === 'accomplishments'
                 ? $this->myAccomplishments($self, $dateFrom, $dateTo, $this->currentCutoff($periods, $today), $today)
                 : null,
-            // The employee's own company geofence when clocking in; otherwise the current branch.
-            'branchLocation' => $this->branchLocation(($self?->entity_id ? $companies->firstWhere('id', $self->entity_id) ?? Entity::find($self->entity_id) : null) ?? $entityContext->current()),
+            'branchLocation' => $this->clockLocation(($self?->entity_id ? $companies->firstWhere('id', $self->entity_id) ?? Entity::find($self->entity_id) : null) ?? $entityContext->current()),
             'today' => $today->toDateString(),
         ]);
     }
@@ -274,14 +273,6 @@ class AttendanceController extends Controller
         if (! $currentEntity && $entityContext->current()) {
             $currentEntity = $entityContext->current();
         }
-
-        $branchLat = $currentEntity && $currentEntity->latitude !== null ? (float) $currentEntity->latitude : 14.5547;
-        $branchLon = $currentEntity && $currentEntity->longitude !== null ? (float) $currentEntity->longitude : 121.0244;
-        $geofenceRadius = (int) ($currentEntity?->geofence_radius ?? 250);
-        // The same rule the clock screen shows (branchLocation): system switch AND branch setting.
-        $geofenceEnforced = $currentEntity
-            ? $currentEntity->geofenceEnforced()
-            : (bool) config('attendance.geofence_enabled', true);
 
         // Web Direct Punch with Coordinates (Check-in, Break-out, Break-in, Check-out)
         if ($request->has('punch_type')) {
@@ -307,29 +298,31 @@ class AttendanceController extends Controller
                 $validated['employee_id'] = $currentUserEmployee->id;
                 // Employees always punch "now"; only timekeepers may back-date.
                 $validated['punch_time'] = null;
-            } else {
-                $targetEmployee = Employee::withoutEntityScope()->find($validated['employee_id']);
-                if ($targetEmployee && $targetEmployee->entity_id !== $currentEntity?->id) {
-                    $entityId = $targetEmployee->entity_id;
-                    $currentEntity = Entity::find($entityId) ?? $currentEntity;
-                    $branchLat = $currentEntity && $currentEntity->latitude !== null ? (float) $currentEntity->latitude : 14.5547;
-                    $branchLon = $currentEntity && $currentEntity->longitude !== null ? (float) $currentEntity->longitude : 121.0244;
-                    $geofenceRadius = (int) ($currentEntity?->geofence_radius ?? 250);
-                    $geofenceEnforced = $currentEntity
-                        ? $currentEntity->geofenceEnforced()
-                        : (bool) config('attendance.geofence_enabled', true);
-                }
             }
 
+            $home = $this->clockLocation($currentEntity);
+            $geofenceEnforced = $home['geofence_enforced'];
+            $branch = $home;
             $lat = isset($validated['latitude']) ? (float) $validated['latitude'] : null;
             $lon = isset($validated['longitude']) ? (float) $validated['longitude'] : null;
 
             $distance = null;
             if ($lat !== null && $lon !== null) {
-                $distance = self::calculateDistance($lat, $lon, $branchLat, $branchLon);
+                $distance = self::calculateDistance($lat, $lon, $home['latitude'], $home['longitude']);
+                if (isset($home['alternate'])) {
+                    $alternate = $home['alternate'];
+                    $otherDistance = self::calculateDistance($lat, $lon, $alternate['latitude'], $alternate['longitude']);
+                    $inHome = $distance <= $home['geofence_radius'];
+                    $inAlternate = $otherDistance <= $alternate['geofence_radius'];
+                    // Prefer an eligible clinic, then the nearest when both or neither qualify.
+                    if ($inHome === $inAlternate ? $otherDistance < $distance : $inAlternate) {
+                        $branch = $alternate;
+                        $distance = $otherDistance;
+                    }
+                }
             }
 
-            // Enforce Geofence Coordinates Check
+            $geofenceRadius = $branch['geofence_radius'];
             if ($geofenceEnforced) {
                 if ($lat === null || $lon === null) {
                     throw ValidationException::withMessages([
@@ -338,7 +331,7 @@ class AttendanceController extends Controller
                 }
 
                 if ($distance > $geofenceRadius) {
-                    $branchName = $currentEntity?->name ?? 'Authorized Branch';
+                    $branchName = $branch['name'];
 
                     throw ValidationException::withMessages([
                         'location' => "Clocking disabled: You are {$distance}m away from {$branchName}. Allowed perimeter is within {$geofenceRadius}m.",
@@ -925,6 +918,29 @@ class AttendanceController extends Controller
     /**
      * @return array<string, mixed>
      */
+    private function clockLocation(?Entity $entity): array
+    {
+        $home = $this->branchLocation($entity);
+        $otherCode = match ($entity?->code) {
+            'A_JAMORA' => 'AL_JAMORA',
+            'AL_JAMORA' => 'A_JAMORA',
+            default => null,
+        };
+
+        if ($otherCode) {
+            $other = Entity::where('code', $otherCode)->where('is_active', true)
+                ->whereNotNull('latitude')->whereNotNull('longitude')->first();
+            if ($other) {
+                // Share only the perimeter. Enforcement stays with the employee's company.
+                $home['alternate'] = array_intersect_key($this->branchLocation($other), array_flip([
+                    'name', 'latitude', 'longitude', 'geofence_radius',
+                ]));
+            }
+        }
+
+        return $home;
+    }
+
     private function branchLocation(?Entity $entity): array
     {
         return [

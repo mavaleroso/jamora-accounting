@@ -617,7 +617,7 @@ export default function OpeningBalancesPage({
                                         <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3.5 text-emerald-700 dark:text-emerald-400">
                                             <CheckCircle2Icon className="mt-0.5 size-4 shrink-0" />
                                             <div className="space-y-0.5">
-                                                <p className="font-medium">Opening inventory posted to GL (1200)</p>
+                                                <p className="font-medium">Opening inventory posted to GL (1200–1204, 1209)</p>
                                                 <p className="text-xs opacity-90">
                                                     Entry <span className="font-mono font-semibold">{openingInventoryEntry.entry_no}</span> · ₱
                                                     {formatAmount(openingInventoryEntry.total_debit)} ({openingInventoryEntry.status})
@@ -670,7 +670,7 @@ export default function OpeningBalancesPage({
                                 ) : (
                                     <p className="text-muted-foreground">
                                         Optical database connection is not available yet. Once connected, live stock valuation will appear here so you
-                                        can post Dr 1200 Inventory / Cr 3900 Opening Balance Equity as of {formatDate(cutoffDate)}.
+                                        can post Dr Inventory by category / Cr 3300 Opening Balance Equity as of {formatDate(cutoffDate)}.
                                     </p>
                                 )}
                             </CardContent>

@@ -180,19 +180,19 @@ return [
 
         // General ledger accounts used when a payroll run is posted and released.
         'accounts' => [
-            'salaries_expense' => ['code' => '6000', 'name' => 'Salaries and Wages', 'type' => 'Operating Expenses'],
-            'employer_contributions' => ['code' => '6010', 'name' => 'Employer Statutory Contributions', 'type' => 'Operating Expenses'],
-            'benefits_expense' => ['code' => '6020', 'name' => 'Employee Benefits Expense', 'type' => 'Operating Expenses'],
-            'sss_payable' => ['code' => '2400', 'name' => 'SSS Payable', 'type' => 'Current Liabilities'],
-            'sss_loans_payable' => ['code' => '2405', 'name' => 'SSS Loans Payable', 'type' => 'Current Liabilities'],
-            'philhealth_payable' => ['code' => '2410', 'name' => 'PhilHealth Payable', 'type' => 'Current Liabilities'],
-            'pagibig_payable' => ['code' => '2420', 'name' => 'Pag-IBIG Payable', 'type' => 'Current Liabilities'],
-            'pagibig_loans_payable' => ['code' => '2425', 'name' => 'Pag-IBIG Loans Payable', 'type' => 'Current Liabilities'],
-            'withholding_tax_payable' => ['code' => '2430', 'name' => 'Withholding Tax Payable', 'type' => 'Current Liabilities'],
-            'employee_advances' => ['code' => '1150', 'name' => 'Advances to Employees', 'type' => 'Current Assets'],
-            'other_deductions_payable' => ['code' => '2440', 'name' => 'Other Payroll Deductions Payable', 'type' => 'Current Liabilities'],
-            'benefits_payable' => ['code' => '2450', 'name' => 'Employee Benefits Payable', 'type' => 'Current Liabilities'],
-            'salaries_payable' => ['code' => '2500', 'name' => 'Salaries Payable', 'type' => 'Current Liabilities'],
+            'salaries_expense' => ['code' => '5200', 'name' => 'Salaries and Wages', 'type' => 'Operating Expenses'],
+            'employer_contributions' => ['code' => '5208', 'name' => 'Employer Statutory Contributions', 'type' => 'Operating Expenses'],
+            'benefits_expense' => ['code' => '5209', 'name' => 'Employee Benefits Expense', 'type' => 'Operating Expenses'],
+            'sss_payable' => ['code' => '2210', 'name' => 'SSS Payable', 'type' => 'Current Liabilities'],
+            'sss_loans_payable' => ['code' => '2213', 'name' => 'SSS Loans Payable', 'type' => 'Current Liabilities'],
+            'philhealth_payable' => ['code' => '2211', 'name' => 'PhilHealth Payable', 'type' => 'Current Liabilities'],
+            'pagibig_payable' => ['code' => '2212', 'name' => 'Pag-IBIG Payable', 'type' => 'Current Liabilities'],
+            'pagibig_loans_payable' => ['code' => '2214', 'name' => 'Pag-IBIG Loans Payable', 'type' => 'Current Liabilities'],
+            'withholding_tax_payable' => ['code' => '2200', 'name' => 'Withholding Tax Payable', 'type' => 'Current Liabilities'],
+            'employee_advances' => ['code' => '1110', 'name' => 'Advances to Employees', 'type' => 'Current Assets'],
+            'other_deductions_payable' => ['code' => '2215', 'name' => 'Other Payroll Deductions Payable', 'type' => 'Current Liabilities'],
+            'benefits_payable' => ['code' => '2223', 'name' => 'Employee Benefits Payable', 'type' => 'Current Liabilities'],
+            'salaries_payable' => ['code' => '2220', 'name' => 'Salaries Payable', 'type' => 'Current Liabilities'],
             // Net pay is released from each employee's registered payroll bank, to that bank's own Cash in Bank
             // sub-account (see ChartOfAccounts::ensureBankLedger).
         ],

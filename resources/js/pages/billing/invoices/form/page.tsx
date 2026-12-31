@@ -1,3 +1,4 @@
+import { PriceBreakdown, priceBreakdown, type PricedLine } from '../price-breakdown';
 import { useConfirm } from '@/components/confirm-dialog';
 import { formatAmount, paymentMethodLabels, todayIso } from '@/components/finance/format';
 import { PageBody, PageHeader } from '@/components/finance/page-header';
@@ -18,7 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
 import AppLayout from '@/layouts/app-layout';
 import type { BreadcrumbItem } from '@/types';
 import { Head, Link, useForm } from '@inertiajs/react';
-import { AlertTriangleIcon, ClipboardCheckIcon, InfoIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon } from 'lucide-react';
+import { ClipboardCheckIcon, InfoIcon, LockIcon, PlusIcon, SearchIcon, Trash2Icon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 type Partner = { id: number; code: string; name: string; type: string };
@@ -53,7 +54,8 @@ const DISCOUNT_TYPES = [
 
 type DiscountType = 'none' | 'regular' | 'senior_pwd' | 'no_charge';
 
-type Line = {
+type Line = PricedLine & {
+    pos_exempt?: { gross: number; vat_removed: number; category: number; payable: number } | null;
     line_type: string;
     inventory_item_id: number | string | '';
     optical_item_ref?: string | null;
@@ -110,8 +112,6 @@ type Props = {
     paymentMethods: string[];
     vatRate: number;
     seniorDiscountRate: number;
-    regularDiscountApprovalThresholdPct: number;
-    canApproveDiscounts?: boolean;
     nextInvoiceNo: string;
     prefillOrder?: PrefillOrder | null;
 };
@@ -141,6 +141,22 @@ function computeLineValues(line: Line, vatRate: number, seniorRate: number) {
     const qty = Number(line.quantity || 0);
     const tagPrice = Number(line.unit_price || 0);
     const grossInclusive = round2(qty * tagPrice);
+
+    if (line.pos_exempt) {
+        const p = line.pos_exempt;
+        const base = p.gross - p.vat_removed;
+        const basis = base - (line.discount_type === 'senior_pwd' ? p.category : 0);
+        return {
+            vatCode: 'VAT-exempt' as const,
+            grossSales: base / 100,
+            rawDiscount: (base - p.payable) / 100,
+            netDiscount: (base - p.payable) / 100,
+            netSales: p.payable / 100,
+            vatAmount: 0,
+            lineTotal: p.payable / 100,
+            effectivePct: basis ? round2(((basis - p.payable) * 100) / basis) : 0,
+        };
+    }
 
     if (line.discount_type === 'no_charge') {
         return {
@@ -218,8 +234,6 @@ export default function InvoiceFormPage({
     paymentMethods = ['cash', 'cheque', 'pdc', 'card', 'gcash', 'bank_transfer'],
     vatRate,
     seniorDiscountRate,
-    regularDiscountApprovalThresholdPct = 10,
-    canApproveDiscounts = false,
     nextInvoiceNo,
     prefillOrder = null,
 }: Props) {
@@ -350,6 +364,7 @@ export default function InvoiceFormPage({
         }
     };
 
+    const amounts = priceBreakdown(data.lines);
     const computedLines = useMemo(
         () => data.lines.map((l) => computeLineValues(l, vatRate, seniorDiscountRate)),
         [data.lines, vatRate, seniorDiscountRate],
@@ -364,7 +379,6 @@ export default function InvoiceFormPage({
         let vatAmount = 0;
         let totalDue = 0;
         let hasSeniorPwd = false;
-        let needsOwnerApproval = false;
 
         data.lines.forEach((l, idx) => {
             const c = computedLines[idx];
@@ -376,12 +390,11 @@ export default function InvoiceFormPage({
             }
             if (l.discount_type === 'senior_pwd') {
                 hasSeniorPwd = true;
-                seniorDiscount += c.netDiscount;
+                const statutory = l.pos_exempt ? l.pos_exempt.category / 100 : c.netDiscount;
+                seniorDiscount += statutory;
+                regularDiscount += c.netDiscount - statutory;
             } else if (l.discount_type === 'regular') {
                 regularDiscount += c.netDiscount;
-                if (c.effectivePct > regularDiscountApprovalThresholdPct) {
-                    needsOwnerApproval = true;
-                }
             }
             vatAmount += c.vatAmount;
             totalDue += c.lineTotal;
@@ -397,9 +410,8 @@ export default function InvoiceFormPage({
             vatAmount: round2(vatAmount),
             totalDue: round2(totalDue),
             hasSeniorPwd,
-            needsOwnerApproval,
         };
-    }, [data.lines, computedLines, regularDiscountApprovalThresholdPct]);
+    }, [data.lines, computedLines]);
 
     const payerTotal = useMemo(
         () => round2(data.payers.reduce((s, p) => s + Number(p.amount || 0), 0)),
@@ -490,7 +502,7 @@ export default function InvoiceFormPage({
                                     Linked to <strong>Optical POS Order #{linkedOrder.id}</strong> (Job Slip{' '}
                                     <span className="font-mono font-semibold">{linkedOrder.ts_no}</span> · {linkedOrder.customer_name}
                                     {linkedOrder.branch ? ` · ${linkedOrder.branch}` : ''}). Posting will stamp the BIR SI no. and mark stock sold in Optical POS.
-                                    {linkedOrder.is_senior_pwd && ' Senior/PWD discount was pre-selected — enter the OSCA/PWD Name & ID below.'}
+                                    {linkedOrder.is_senior_pwd && ' Senior/PWD eligibility was selected — enter the OSCA/PWD Name & ID below.'}
                                 </span>
                                 <Link href="/billing/invoices?tab=queue" className="font-medium text-primary underline underline-offset-2">
                                     Pick another order
@@ -547,7 +559,7 @@ export default function InvoiceFormPage({
                                             id="invoice_no"
                                             value={data.invoice_no}
                                             onChange={(e) => setData('invoice_no', e.target.value)}
-                                            placeholder="Unique per company, no gaps"
+                                            placeholder="Enter the issued sales invoice number" required
                                             className="font-mono"
                                         />
                                         <InputError message={errors.invoice_no} />
@@ -673,7 +685,9 @@ export default function InvoiceFormPage({
                                                     const calc = computedLines[i];
                                                     const typeLabel = LINE_TYPES.find((t) => t.value === line.line_type)?.label ?? line.line_type;
                                                     const discountLabel =
-                                                        DISCOUNT_TYPES.find((d) => d.value === line.discount_type)?.label ?? line.discount_type;
+                                                        line.discount_type === 'senior_pwd' && line.pos_exempt?.category === 0
+                                                            ? 'Promotion (VAT-exempt)'
+                                                            : DISCOUNT_TYPES.find((d) => d.value === line.discount_type)?.label ?? line.discount_type;
                                                     return (
                                                         <TableRow key={i}>
                                                             <TableCell className="whitespace-nowrap">
@@ -715,14 +729,6 @@ export default function InvoiceFormPage({
                                         </Table>
                                     </TableShell>
 
-                                    {totals.needsOwnerApproval && (
-                                        <Alert>
-                                            <AlertTriangleIcon className="size-4" />
-                                            <AlertDescription className="text-xs">
-                                                One or more Regular discounts exceed the {regularDiscountApprovalThresholdPct}% threshold and require owner approval.
-                                            </AlertDescription>
-                                        </Alert>
-                                    )}
                                 </CardContent>
                             </Card>
 
@@ -749,6 +755,7 @@ export default function InvoiceFormPage({
                                     <CardTitle className="text-base">3. Computed totals</CardTitle>
                                 </CardHeader>
                                 <CardContent className="flex flex-col gap-2 text-sm">
+                                    {amounts ? <PriceBreakdown amounts={amounts} senior={totals.hasSeniorPwd} /> : (<>
                                     <SummaryRow label="Gross sales (net of VAT)" value={totals.grossSales} />
                                     {totals.regularDiscount > 0 && (
                                         <SummaryRow label="Less: Sales discounts (ex-VAT)" value={-totals.regularDiscount} />
@@ -761,6 +768,7 @@ export default function InvoiceFormPage({
                                         <SummaryRow label="VAT-exempt sales" value={totals.vatExemptSales} muted />
                                     )}
                                     <SummaryRow label={`Output VAT (${vatRate * 100}%)`} value={totals.vatAmount} muted />
+                                    </>)}
                                     <Separator className="my-1" />
                                     <div className="flex items-baseline justify-between">
                                         <span className="font-medium">Total due</span>
@@ -1021,13 +1029,10 @@ export default function InvoiceFormPage({
 
                                     <label className="flex items-center justify-between gap-2 pt-1 text-xs">
                                         <span className="text-muted-foreground">
-                                            {totals.needsOwnerApproval && !canApproveDiscounts
-                                                ? 'Requires owner approval (will save as draft)'
-                                                : 'Post invoice immediately on save'}
+                                            Post invoice immediately on save
                                         </span>
                                         <Switch
-                                            checked={totals.needsOwnerApproval && !canApproveDiscounts ? false : data.post_immediately}
-                                            disabled={totals.needsOwnerApproval && !canApproveDiscounts}
+                                            checked={data.post_immediately}
                                             onCheckedChange={(v) => setData('post_immediately', v)}
                                         />
                                     </label>

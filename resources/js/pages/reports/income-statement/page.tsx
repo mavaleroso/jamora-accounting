@@ -1,26 +1,17 @@
-import { Head, usePage } from '@inertiajs/react';
-import * as React from 'react';
-import AppLayout from '@/layouts/app-layout';
 import Heading from '@/components/heading';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@/components/ui/table';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import AppLayout from '@/layouts/app-layout';
 import { formatPhpCurrency } from '@/lib/currency';
 import { hasPermission } from '@/lib/permissions';
 import { toast } from '@/lib/toast';
 import type { Auth, BreadcrumbItem } from '@/types';
+import { Head, usePage } from '@inertiajs/react';
+import * as React from 'react';
 import { type ReportBranchOption, ReportToolbar } from '../components/report-toolbar';
 import { buildExportUrl, getCsrfToken, type ReportPeriodOption } from '../components/report-utils';
 
-const breadcrumbs: BreadcrumbItem[] = [
-    { title: 'Income Statement', href: '/reports/income-statement' },
-];
+const breadcrumbs: BreadcrumbItem[] = [{ title: 'Income Statement', href: '/reports/income-statement' }];
 
 type StatementLine = {
     account_code: string;
@@ -29,6 +20,10 @@ type StatementLine = {
 };
 
 type IncomeStatementData = {
+    sections: Record<string, StatementLine[]>;
+    section_totals: Record<string, number>;
+    gross_profit: number;
+    operating_income: number;
     revenue: StatementLine[];
     expenses: StatementLine[];
     total_revenue: number;
@@ -41,20 +36,10 @@ type Props = {
     costCenters?: ReportBranchOption[];
 };
 
-function SectionTable({
-    title,
-    lines,
-    totalLabel,
-    total,
-}: {
-    title: string;
-    lines: StatementLine[];
-    totalLabel: string;
-    total: number;
-}) {
+function SectionTable({ title, lines, totalLabel, total }: { title: string; lines: StatementLine[]; totalLabel: string; total: number }) {
     return (
         <div className="space-y-2">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+            <h3 className="text-muted-foreground text-sm font-semibold tracking-wide uppercase">{title}</h3>
             <Table>
                 <TableHeader>
                     <TableRow>
@@ -69,23 +54,19 @@ function SectionTable({
                             <TableRow key={`${title}-${line.account_code}`}>
                                 <TableCell className="font-mono text-sm">{line.account_code}</TableCell>
                                 <TableCell>{line.account_name}</TableCell>
-                                <TableCell className="text-right font-mono tabular-nums">
-                                    {formatPhpCurrency(line.amount)}
-                                </TableCell>
+                                <TableCell className="text-right font-mono tabular-nums">{formatPhpCurrency(line.amount)}</TableCell>
                             </TableRow>
                         ))
                     ) : (
                         <TableRow>
-                            <TableCell colSpan={3} className="text-center text-muted-foreground">
+                            <TableCell colSpan={3} className="text-muted-foreground text-center">
                                 No {title.toLowerCase()} accounts with activity.
                             </TableCell>
                         </TableRow>
                     )}
                     <TableRow className="bg-muted/40 font-bold">
                         <TableCell colSpan={2}>{totalLabel}</TableCell>
-                        <TableCell className="text-right font-mono tabular-nums">
-                            {formatPhpCurrency(total)}
-                        </TableCell>
+                        <TableCell className="text-right font-mono tabular-nums">{formatPhpCurrency(total)}</TableCell>
                     </TableRow>
                 </TableBody>
             </Table>
@@ -148,10 +129,7 @@ export default function IncomeStatementPage({ periods, costCenters = [] }: Props
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title="Income Statement" />
             <div className="report-print-area flex h-full flex-1 flex-col gap-5 rounded-xl p-4">
-                <Heading
-                    title="Income Statement"
-                    description="Revenue, expenses, and net income for the selected period."
-                />
+                <Heading title="Income Statement" description="Revenue, expenses, and net income for the selected period." />
 
                 <ReportToolbar
                     periods={periods}
@@ -167,42 +145,46 @@ export default function IncomeStatementPage({ periods, costCenters = [] }: Props
                 />
 
                 <Card className="border-border/60 shadow-sm">
-                    <CardHeader className="border-b border-border/60 bg-muted/30 py-5">
+                    <CardHeader className="border-border/60 bg-muted/30 border-b py-5">
                         <CardTitle className="text-base font-semibold">Income Statement</CardTitle>
                         <CardDescription>
-                            {loaded && data
-                                ? `Net income: ${formatPhpCurrency(data.net_income)}`
-                                : 'Generate the report to view results.'}
+                            {loaded && data ? `Net income: ${formatPhpCurrency(data.net_income)}` : 'Generate the report to view results.'}
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-8 p-4">
                         {loaded && data ? (
                             <>
-                                <SectionTable
-                                    title="Revenue"
-                                    lines={data.revenue}
-                                    totalLabel="Total Revenue"
-                                    total={data.total_revenue}
-                                />
-                                <SectionTable
-                                    title="Expenses"
-                                    lines={data.expenses}
-                                    totalLabel="Total Expenses"
-                                    total={data.total_expenses}
-                                />
+                                {Object.entries(data.sections).map(([title, lines]) => (
+                                    <div key={title} className="space-y-3">
+                                        <SectionTable
+                                            title={title}
+                                            lines={lines}
+                                            totalLabel={'Total ' + title.toLowerCase()}
+                                            total={data.section_totals[title]}
+                                        />
+                                        {title === 'Cost of goods sold' && (
+                                            <div className="flex justify-between font-semibold">
+                                                <span>Gross profit</span>
+                                                <span>{formatPhpCurrency(data.gross_profit)}</span>
+                                            </div>
+                                        )}
+                                        {title === 'Operating expenses' && (
+                                            <div className="flex justify-between font-semibold">
+                                                <span>Net operating income</span>
+                                                <span>{formatPhpCurrency(data.operating_income)}</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                ))}
                                 <div className="flex justify-end border-t pt-4">
                                     <div className="text-right">
-                                        <p className="text-sm text-muted-foreground">Net Income</p>
-                                        <p className="text-xl font-bold font-mono tabular-nums">
-                                            {formatPhpCurrency(data.net_income)}
-                                        </p>
+                                        <p className="text-muted-foreground text-sm">Net Income</p>
+                                        <p className="font-mono text-xl font-bold tabular-nums">{formatPhpCurrency(data.net_income)}</p>
                                     </div>
                                 </div>
                             </>
                         ) : (
-                            <p className="py-8 text-center text-muted-foreground">
-                                Select a period and click Generate.
-                            </p>
+                            <p className="text-muted-foreground py-8 text-center">Select a period and click Generate.</p>
                         )}
                     </CardContent>
                 </Card>

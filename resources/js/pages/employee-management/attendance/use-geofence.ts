@@ -11,7 +11,7 @@ export function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: n
     const dLon = ((lon2 - lon1) * Math.PI) / 180;
     const a =
         Math.sin(dLat / 2) ** 2 + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
-    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 100) / 100;
 }
 
 /**
@@ -20,8 +20,8 @@ export function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: n
  */
 export function useGeofence(branch: BranchLocation, enabled = true) {
     const [coords, setCoords] = React.useState<Coords | null>(null);
-    const [status, setStatus] = React.useState<GeoStatus>(branch.geofence_enforced ? 'locating' : 'disabled');
-    const [distance, setDistance] = React.useState<number | null>(null);
+    const [status, setStatus] = React.useState<Exclude<GeoStatus, 'in_range' | 'out_of_range'> | 'located'>(branch.geofence_enforced ? 'locating' : 'disabled');
+
     const [error, setError] = React.useState<string | null>(null);
 
     const locate = React.useCallback(() => {
@@ -37,10 +37,8 @@ export function useGeofence(branch: BranchLocation, enabled = true) {
         navigator.geolocation.getCurrentPosition(
             (pos) => {
                 const c = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy: Math.round(pos.coords.accuracy) };
-                const d = distanceMeters(c.latitude, c.longitude, branch.latitude, branch.longitude);
                 setCoords(c);
-                setDistance(d);
-                setStatus(!branch.geofence_enforced ? 'disabled' : d <= branch.geofence_radius ? 'in_range' : 'out_of_range');
+                setStatus(branch.geofence_enforced ? 'located' : 'disabled');
             },
             (err) => {
                 if (!branch.geofence_enforced) {
@@ -58,7 +56,25 @@ export function useGeofence(branch: BranchLocation, enabled = true) {
         locate();
     }, [locate]);
 
-    const canPunch = !branch.geofence_enforced || status === 'in_range';
+    let location = branch;
+    let distance = null;
+    if (coords) {
+        distance = distanceMeters(coords.latitude, coords.longitude, branch.latitude, branch.longitude);
+        const other = branch.alternate;
+        if (other) {
+            const d = distanceMeters(coords.latitude, coords.longitude, other.latitude, other.longitude);
+            const inHome = distance <= branch.geofence_radius;
+            const inOther = d <= other.geofence_radius;
+            if (inHome === inOther ? d < distance : inOther) {
+                location = { ...branch, ...other };
+                distance = d;
+            }
+        }
+    }
 
-    return { coords, status, distance, error, locate, canPunch };
+    const resolvedStatus: GeoStatus =
+        status === 'located' ? (distance !== null && distance <= location.geofence_radius ? 'in_range' : 'out_of_range') : status;
+    const canPunch = !branch.geofence_enforced || resolvedStatus === 'in_range';
+
+    return { coords, status: resolvedStatus, distance, location, error, locate, canPunch };
 }

@@ -110,3 +110,51 @@ test('a timekeeper can configure the geofence for every accessible company, and 
         ->and($otherEntity->geofence_enforced)->toBeFalse()
         ->and($this->entity->fresh()->geofence_enforced)->toBeTrue();
 });
+
+test('clinic staff can punch at the other clinic without switching companies', function (string $home, string $other) {
+    config(['attendance.geofence_enabled' => true]);
+    $this->entity->update(['code' => $home]);
+    Entity::create([
+        'code' => $other, 'name' => 'Other clinic', 'is_active' => true,
+        'latitude' => 8.9475, 'longitude' => 125.5406, 'geofence_radius' => 100, 'geofence_enforced' => false,
+    ]);
+
+    $this->actingAs($this->staff)->withSession(['current_entity_id' => $this->entity->id])
+        ->get('/employee-management/attendance')
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('branchLocation.geofence_enforced', true)
+            ->where('branchLocation.alternate.name', 'Other clinic')
+            ->where('branchLocation.alternate.geofence_radius', 100)
+            ->has('branchLocations', 1));
+
+    ($this->punch)()->assertSessionHasErrors('location');
+    // About 167 m away, outside the other clinic's smaller perimeter.
+    ($this->punch)(['latitude' => 8.9490, 'longitude' => 125.5406])->assertSessionHasErrors('location');
+
+    $coords = ['latitude' => 8.9475, 'longitude' => 125.5406];
+    ($this->punch)($coords)->assertSessionHasNoErrors();
+    Carbon::setTestNow('2026-10-14 17:00:00');
+    ($this->punch)([...$coords, 'punch_type' => 'check_out', 'accomplishment' => 'Served patients.', 'notes' => 'No break recorded.'])
+        ->assertSessionHasNoErrors();
+
+    $entry = DtrEntry::withoutEntityScope()->sole();
+    expect($entry->entity_id)->toBe($this->entity->id)
+        ->and($entry->employee_id)->toBe($this->employee->id)
+        ->and($entry->time_in)->toBe('09:00:00')
+        ->and($entry->time_out)->toBe('17:00:00')
+        ->and($entry->location_status)->toBe('verified')
+        ->and((float) $entry->distance_meters)->toBe(0.0);
+})->with([['A_JAMORA', 'AL_JAMORA'], ['AL_JAMORA', 'A_JAMORA']]);
+
+test('a wider partner perimeter counts even when home is closer, but wholesale locations do not', function () {
+    config(['attendance.geofence_enabled' => true]);
+    $this->entity->update(['code' => 'A_JAMORA', 'geofence_radius' => 50]);
+    Entity::create(['code' => 'AL_JAMORA', 'name' => 'Partner clinic', 'is_active' => true,
+        'latitude' => 14.5577, 'longitude' => 121.0244, 'geofence_radius' => 250]);
+    Entity::create(['code' => 'JAM_OPTICUS', 'name' => 'Wholesale', 'is_active' => true,
+        'latitude' => 8.9475, 'longitude' => 125.5406, 'geofence_radius' => 250]);
+
+    ($this->punch)(['latitude' => 8.9475, 'longitude' => 125.5406])->assertSessionHasErrors('location');
+    ($this->punch)(['latitude' => 14.5557, 'longitude' => 121.0244])->assertSessionHasNoErrors();
+    expect((float) DtrEntry::sole()->distance_meters)->toBeGreaterThan(220)->toBeLessThan(225);
+});

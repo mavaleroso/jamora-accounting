@@ -113,6 +113,7 @@ const TAX_OPERATIONS = 'Tax & operations';
 export const REPORT_SECTIONS = [FINANCIAL, RECEIVABLES, TAX_OPERATIONS] as const;
 
 const reportsNavItems: NavItem[] = [
+    { title: 'Merchandise Transfers', href: '/clinic-transfers', icon: Receipt, section: RECEIVABLES, description: 'Review JAM Opticus transfers, approvals and repayments by clinic.' },
     {
         title: 'Trial Balance',
         href: '/reports/trial-balance',
@@ -350,6 +351,7 @@ export function useNavGroups(): { groups: NavGroup[]; isEmployee: boolean; isFla
     const filteredBanks = banksNavItems.filter(() => canAny(['banks.view', 'banks.manage', 'banks.reconcile']));
 
     const filteredReports = reportsNavItems.filter((item) => {
+        if (item.href === '/clinic-transfers') return !!props.canTransfers;
         switch (item.href) {
             case '/reports/trial-balance':
                 return can('reports.trial-balance.view');

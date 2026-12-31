@@ -1,0 +1,128 @@
+Code,Account Name,Class,Group,QBO Account Type,QBO Detail Type,Normal Balance,JO,AJO,ALJ,Financial Statement,Cash Flow Section,Trial Balance,General Ledger,A/R Aging,A/P Aging,Inventory Valuation,VAT Summary,Withholding Tax,Payroll Reports,Gov't Remittance,Bank Rec,Sales Reports,SC/PWD Discount Book,Developer Notes
+1001,Petty Cash Fund,Asset,Cash and Banks,Bank,Cash on hand,Dr,✓,✓,✓,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Imprest fund. Replenish through expense entries.
+1002,Undeposited Collections,Asset,Cash and Banks,Other Current Assets,Undeposited Funds,Dr,✓,✓,✓,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Cash and checks received but not yet deposited. Clears when the deposit slip is recorded.
+1010,Bank - AL Jamora (Dedicated),Asset,Cash and Banks,Bank,Checking,Dr,,,✓,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Only AL Jamora transactions. Reconcile monthly.
+1011,Bank - Shared Account 1,Asset,Cash and Banks,Bank,Checking,Dr,✓,✓,,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Shared by JAM Opticus and A. Jamora Optical. Every line must carry an Entity tag.
+1012,Bank - Shared Account 2,Asset,Cash and Banks,Bank,Checking,Dr,✓,✓,,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Same rule as 1011.
+1013,Bank - Shared Account 3,Asset,Cash and Banks,Bank,Savings,Dr,✓,✓,,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Same rule as 1011. Rename to actual bank and last 4 digits.
+1014,Bank - Shared Account 4,Asset,Cash and Banks,Bank,Savings,Dr,✓,✓,,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Same rule as 1011. Rename to actual bank and last 4 digits.
+1020,GCash / E-Wallet Clearing,Asset,Cash and Banks,Other Current Assets,Other Current Assets,Dr,✓,✓,✓,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Collections via GCash. Clears when transferred to a bank account.
+1021,Card Terminal Clearing,Asset,Cash and Banks,Other Current Assets,Other Current Assets,Dr,✓,✓,✓,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,Card sales at gross. Settlement posts net to bank and fee to 5381.
+1022,Post-Dated Checks on Hand,Asset,Cash and Banks,Other Current Assets,Other Current Assets,Dr,✓,✓,✓,Balance Sheet,Cash,✓,✓,✓,,,,,,,✓,,,"PDCs received from customers, held until maturity date."
+1023,Funds in Transit,Asset,Cash and Banks,Other Current Assets,Other Current Assets,Dr,✓,✓,✓,Balance Sheet,Cash,✓,✓,,,,,,,,✓,,,"Bank to bank transfers. Debit when sent, credit when it shows on the receiving bank. Must be zero after both banks are reconciled."
+1100,Accounts Receivable - Trade,Asset,Receivables,Accounts receivable (A/R),Accounts Receivable (A/R),Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,✓,,,✓,,,,,,,Control account. Subledger by customer. Drives A/R aging and statements.
+1101,Allowance for Doubtful Accounts,Asset,Receivables,Other Current Assets,Allowance for Bad Debts,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,✓,,,,,,,,,,Contra asset. Offsets 5400 Bad Debts.
+1110,Employee Advances and Loans,Asset,Receivables,Other Current Assets,Employee Cash Advances,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,✓,,,,,"Cash advances, salary loans. Deducted through payroll."
+1120,Due from Related Entities,Asset,Receivables,Other Current Assets,Other Current Assets,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,"Head office and branch account. Used for stock transfers from JAM Opticus to AL Jamora at cost and for advances between them. Not used for A. Jamora Optical, which is a customer in A/R."
+1200,Merchandise Inventory - Frames,Asset,Inventory,Other Current Assets,Inventory,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,✓,,,,,,,,Updated by Inventory API. Cost method set by client (weighted average recommended).
+1201,Merchandise Inventory - Lenses,Asset,Inventory,Other Current Assets,Inventory,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,✓,,,,,,,,Stock lenses and finished lenses.
+1202,Merchandise Inventory - Contact Lenses and Solutions,Asset,Inventory,Other Current Assets,Inventory,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,✓,,,,,,,,Track expiry via Inventory API.
+1203,Merchandise Inventory - Accessories and Others,Asset,Inventory,Other Current Assets,Inventory,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,✓,,,,,,,,"Cases, cloths, chains, sunglasses, other optical items."
+1204,Edging and Repair Supplies,Asset,Inventory,Other Current Assets,Inventory,Dr,✓,,,Balance Sheet,Operating,✓,✓,,,✓,,,,,,,,"Consumables, screws, nose pads, tint. Expensed to 5020 when used."
+1300,Prepaid Expenses,Asset,Prepaids and Tax Assets,Other Current Assets,Prepaid Expenses,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,"Prepaid rent, insurance, subscriptions."
+1310,Input VAT (Creditable),Asset,Prepaids and Tax Assets,Other Current Assets,Other Current Assets,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,✓,,✓,,,,,,,12% VAT on supplier bills with valid invoices. Offsets 2100 on the quarterly VAT return.
+1320,Creditable Withholding Tax (BIR 2307),Asset,Prepaids and Tax Assets,Other Current Assets,Other Current Assets,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,✓,,,,✓,,,,,,Tax withheld by customers. Needs 2307 tracking per customer.
+1321,Advance Income Tax Payments,Asset,Prepaids and Tax Assets,Other Current Assets,Other Current Assets,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,✓,,,,,,Quarterly income tax paid in advance.
+1330,Security Deposits,Asset,Prepaids and Tax Assets,Other Assets,Security Deposits,Dr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,Rent and utility deposits.
+1500,Furniture and Fixtures,Asset,Fixed Assets,Fixed Assets,Furniture & Fixtures,Dr,✓,✓,✓,Balance Sheet,Investing,✓,✓,,,,,,,,,,,"Display cabinets, exam chairs, counters."
+1501,Accumulated Depreciation - Furniture and Fixtures,Asset,Fixed Assets,Fixed Assets,Accumulated Depreciation,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,"Contra asset. Non-cash, added back on Cash Flow."
+1510,Optical and Clinical Equipment,Asset,Fixed Assets,Fixed Assets,Machinery & Equipment,Dr,✓,✓,✓,Balance Sheet,Investing,✓,✓,,,,,,,,,,,"Edging machines, auto-refractor, lensometer, slit lamp."
+1511,Accumulated Depreciation - Equipment,Asset,Fixed Assets,Fixed Assets,Accumulated Depreciation,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,Contra asset.
+1520,Computer Equipment,Asset,Fixed Assets,Fixed Assets,Machinery & Equipment,Dr,✓,✓,✓,Balance Sheet,Investing,✓,✓,,,,,,,,,,,"Computers, biometrics devices, POS hardware."
+1521,Accumulated Depreciation - Computer Equipment,Asset,Fixed Assets,Fixed Assets,Accumulated Depreciation,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,Contra asset.
+1530,Leasehold Improvements,Asset,Fixed Assets,Fixed Assets,Leasehold Improvements,Dr,✓,✓,✓,Balance Sheet,Investing,✓,✓,,,,,,,,,,,Store and clinic fit-out.
+1531,Accumulated Amortization - Leasehold Improvements,Asset,Fixed Assets,Fixed Assets,Accumulated Depreciation,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,Contra asset.
+1540,Vehicles,Asset,Fixed Assets,Fixed Assets,Vehicles,Dr,✓,✓,✓,Balance Sheet,Investing,✓,✓,,,,,,,,,,,"Delivery vehicles, if any."
+1541,Accumulated Depreciation - Vehicles,Asset,Fixed Assets,Fixed Assets,Accumulated Depreciation,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,Contra asset.
+2000,Accounts Payable - Trade,Liability,Payables and Accruals,Accounts payable (A/P),Accounts Payable (A/P),Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,✓,,✓,,,,,,,Control account. Subledger by vendor. Drives A/P aging and bill payments.
+2010,Accrued Expenses,Liability,Payables and Accruals,Other Current Liabilities,Other Current Liabilities,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,✓,,,,,,,,,"Utilities, rent and other expenses incurred but not yet billed."
+2020,Credit Card Payable,Liability,Payables and Accruals,Credit Card,Credit Card,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,✓,,,,,,✓,,,"Company credit cards, if any."
+2100,Output VAT (12%),Liability,VAT and Percentage Tax,Other Current Liabilities,Sales Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,✓,,,,,,,Credit on every VATable sale. No output VAT on SC and PWD sales.
+2101,VAT Payable,Liability,VAT and Percentage Tax,Other Current Liabilities,Sales Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,✓,,,,,,,"Net VAT due (Output less Input), moved here at quarter end."
+2102,Percentage Tax Payable,Liability,VAT and Percentage Tax,Other Current Liabilities,Other Current Liabilities,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,✓,,,,,,,Only for non-VAT registered entity (for example a clinic entity). Switch by entity setting.
+2110,Customer Deposits / Downpayments,Liability,Customer Deposits,Other Current Liabilities,Other Current Liabilities,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,✓,,,,,,,,✓,,Advance payments for orders. Applied against the invoice. Show on customer balance.
+2200,Withholding Tax Payable - Compensation,Liability,Payroll and Government Liabilities,Other Current Liabilities,Payroll Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,✓,✓,✓,,,,BIR 1601-C.
+2201,Expanded Withholding Tax Payable,Liability,Payroll and Government Liabilities,Other Current Liabilities,Payroll Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,✓,,,✓,,✓,,,,Withheld from suppliers and professionals. BIR 0619-E and 2307 issued.
+2210,SSS Premium Payable,Liability,Payroll and Government Liabilities,Other Current Liabilities,Payroll Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,✓,✓,,,,Employee and employer share.
+2211,PhilHealth Premium Payable,Liability,Payroll and Government Liabilities,Other Current Liabilities,Payroll Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,✓,✓,,,,Employee and employer share.
+2212,Pag-IBIG Contribution Payable,Liability,Payroll and Government Liabilities,Other Current Liabilities,Payroll Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,✓,✓,,,,Employee and employer share.
+2213,Employee Loan Deductions Payable,Liability,Payroll and Government Liabilities,Other Current Liabilities,Payroll Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,✓,✓,,,,SSS and Pag-IBIG loan amortizations withheld from pay.
+2220,Accrued Salaries and Wages,Liability,Payroll and Government Liabilities,Other Current Liabilities,Payroll Clearing,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,✓,,,,,Net pay due. Cleared when salaries are paid from the bank.
+2221,13th Month Pay Payable,Liability,Payroll and Government Liabilities,Other Current Liabilities,Other Current Liabilities,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,✓,,,,,Monthly accrual of 1/12 of basic pay.
+2222,Accrued Leave Payable,Liability,Payroll and Government Liabilities,Other Current Liabilities,Other Current Liabilities,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,✓,,,,,Unused service incentive leave conversion.
+2230,Due to Related Entities,Liability,Other Liabilities,Other Current Liabilities,Other Current Liabilities,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,"Head office and branch account. Used for stock received by AL Jamora from JAM Opticus at cost and for advances between them. Not used for A. Jamora Optical, which is a vendor in A/P."
+2240,Income Tax Payable,Liability,Other Liabilities,Other Current Liabilities,Federal Income Tax Payable,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,✓,,,,,,Corporate or individual income tax due.
+2300,Loans Payable - Current,Liability,Other Liabilities,Other Current Liabilities,Loan Payable,Cr,✓,✓,✓,Balance Sheet,Financing,✓,✓,,,,,,,,✓,,,Portion due within 12 months.
+2400,Loans Payable - Long Term,Liability,Other Liabilities,Long Term Liabilities,Notes Payable,Cr,✓,✓,✓,Balance Sheet,Financing,✓,✓,,,,,,,,✓,,,Bank and other loans beyond 12 months.
+3000,Owner's Capital / Share Capital,Equity,Equity,Equity,Owner's Equity,Cr,✓,✓,✓,Balance Sheet,Financing,✓,✓,,,,,,,,,,,One per entity. Use Common Stock detail type if the entity is a corporation.
+3010,Additional Paid-in Capital,Equity,Equity,Equity,Paid-In Capital or Surplus,Cr,✓,✓,✓,Balance Sheet,Financing,✓,✓,,,,,,,,,,,Corporations only.
+3100,Owner's Drawings / Dividends,Equity,Equity,Equity,Partner Distributions,Dr,✓,✓,✓,Balance Sheet,Financing,✓,✓,,,,,,,,,,,Contra equity. Closed to retained earnings.
+3200,Retained Earnings,Equity,Equity,Equity,Retained Earnings,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,System account. Year-end close moves Net Income here. Do not post manually.
+3300,Opening Balance Equity,Equity,Equity,Equity,Opening Balance Equity,Cr,✓,✓,✓,Balance Sheet,Operating,✓,✓,,,,,,,,,,,Used only for go-live opening balances. Must be zero after cleanup.
+4010,Sales - Frames (Retail),Revenue,Sale of Goods - Retail,Income,Sales of Product Income,Cr,✓,,,P&L,Operating,✓,✓,,,,✓,,,,,✓,,Credit net-of-VAT amount. Links to inventory item category Frames.
+4011,Sales - Lenses (Retail),Revenue,Sale of Goods - Retail,Income,Sales of Product Income,Cr,✓,,,P&L,Operating,✓,✓,,,,✓,,,,,✓,,Item category Lenses.
+4012,Sales - Contact Lenses and Solutions,Revenue,Sale of Goods - Retail,Income,Sales of Product Income,Cr,✓,,,P&L,Operating,✓,✓,,,,✓,,,,,✓,,Item category Contact Lenses.
+4013,Sales - Accessories and Others,Revenue,Sale of Goods - Retail,Income,Sales of Product Income,Cr,✓,✓,✓,P&L,Operating,✓,✓,,,,✓,,,,,✓,,Item category Accessories.
+4020,Wholesale Sales - Frames,Revenue,Sale of Goods - Wholesale,Income,Sales of Product Income,Cr,✓,,,P&L,Operating,✓,✓,✓,,,✓,,,,,✓,,Wholesale price list. Usually on account.
+4021,Wholesale Sales - Lenses,Revenue,Sale of Goods - Wholesale,Income,Sales of Product Income,Cr,✓,,,P&L,Operating,✓,✓,✓,,,✓,,,,,✓,,Wholesale price list.
+4022,Wholesale Sales - Other Optical Items,Revenue,Sale of Goods - Wholesale,Income,Sales of Product Income,Cr,✓,,,P&L,Operating,✓,✓,✓,,,✓,,,,,✓,,Wholesale price list.
+4100,Edging Service Income,Revenue,Service Income,Income,Service/Fee Income,Cr,✓,,,P&L,Operating,✓,✓,,,,✓,,,,,✓,,Edging and fitting of customer lenses.
+4101,Repair Service Income,Revenue,Service Income,Income,Service/Fee Income,Cr,✓,,,P&L,Operating,✓,✓,,,,✓,,,,,✓,,Frame and glasses repair.
+4200,Professional Fees - Eye Examination,Revenue,Professional Fees (Clinical),Income,Service/Fee Income,Cr,,✓,✓,P&L,Operating,✓,✓,,,,,,,,,✓,,Consultation and refraction. VAT or percentage tax per entity tax setting.
+4201,Professional Fees - Pediatric / Kids Specialty,Revenue,Professional Fees (Clinical),Income,Service/Fee Income,Cr,,,✓,P&L,Operating,✓,✓,,,,,,,,,✓,,AL Jamora kids specialty services.
+4202,Professional Fees - Other Clinical Procedures,Revenue,Professional Fees (Clinical),Income,Service/Fee Income,Cr,,✓,✓,P&L,Operating,✓,✓,,,,,,,,,✓,,"Contact lens fitting, vision therapy, other procedures."
+4300,Sales Discount - Senior Citizen (20%),Revenue,Sales Discounts and Returns (Contra Revenue),Income,Discounts/Refunds Given,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,✓,,,,,✓,✓,Debit. Reduces gross sales. Needs SC ID no. and name per transaction for the SC discount book.
+4301,Sales Discount - PWD (20%),Revenue,Sales Discounts and Returns (Contra Revenue),Income,Discounts/Refunds Given,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,✓,,,,,✓,✓,Debit. Needs PWD ID no. and name per transaction for the PWD discount book.
+4302,Sales Discount - Promo / Regular,Revenue,Sales Discounts and Returns (Contra Revenue),Income,Discounts/Refunds Given,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,,✓,,"Promos, package discounts, wholesale volume discounts."
+4303,"Sales Discount - Other (Employee, Goodwill)",Revenue,Sales Discounts and Returns (Contra Revenue),Income,Discounts/Refunds Given,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,,✓,,Requires approval field on the invoice.
+4310,Sales Returns and Allowances,Revenue,Sales Discounts and Returns (Contra Revenue),Income,Discounts/Refunds Given,Dr,✓,✓,✓,P&L,Operating,✓,✓,✓,,,✓,,,,,✓,,Credit memos. Reverses Output VAT and inventory.
+4400,Interest Income,Revenue,Other Income,Other Income,Interest Earned,Cr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,✓,,,Bank interest.
+4410,Other Income,Revenue,Other Income,Other Income,Other Miscellaneous Income,Cr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,,,,Anything not covered above.
+4420,Gain on Disposal of Assets,Revenue,Other Income,Other Income,Other Miscellaneous Income,Cr,✓,✓,✓,P&L,Investing,✓,✓,,,,,,,,,,,"Remove from operating cash flow, show under Investing."
+4430,Forfeited Customer Deposits,Revenue,Other Income,Other Income,Other Miscellaneous Income,Cr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,,,,Only when policy allows forfeiture of unclaimed deposits.
+4440,Cash Overage,Revenue,Other Income,Other Income,Other Miscellaneous Income,Cr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,✓,,,Cash count over.
+5010,COGS - Frames,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Supplies & Materials - COGS,Dr,✓,,,P&L,Operating,✓,✓,,,✓,,,,,,✓,,Auto-posted from Inventory API on sale. Cost at moving average.
+5011,COGS - Lenses,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Supplies & Materials - COGS,Dr,✓,,,P&L,Operating,✓,✓,,,✓,,,,,,✓,,Auto-posted from Inventory API.
+5012,COGS - Contact Lenses and Solutions,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Supplies & Materials - COGS,Dr,✓,,,P&L,Operating,✓,✓,,,✓,,,,,,✓,,Auto-posted from Inventory API.
+5013,COGS - Accessories and Others,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Supplies & Materials - COGS,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,✓,,,,,,✓,,Auto-posted from Inventory API.
+5020,Edging and Repair Supplies Used,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Supplies & Materials - COGS,Dr,✓,,,P&L,Operating,✓,✓,,,✓,,,,,,,,Consumables used per job.
+5030,Freight-In and Import Charges,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,"Shipping, Freight & Delivery - COS",Dr,✓,,,P&L,Operating,✓,✓,,✓,✓,,,,,,,,Capitalize to inventory if the client prefers landed cost.
+5040,Inventory Adjustments and Shrinkage,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Other Costs of Services - COS,Dr,✓,,,P&L,Operating,✓,✓,,,✓,,,,,,,,"Stock count differences, breakage, write-offs."
+5050,Outside Lab / Subcontracted Lens Work,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Other Costs of Services - COS,Dr,✓,,,P&L,Operating,✓,✓,,✓,,,,,,,,,Lens grinding done by third parties.
+5060,Purchase Discounts and Returns,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Other Costs of Services - COS,Cr,✓,,,P&L,Operating,✓,✓,,✓,✓,,,,,,,,Credit. Reduces COGS.
+5100,Professional Fees - Doctors / Optometrists,Expense,Cost of Goods Sold and Services,Cost of Goods Sold,Cost of Labor,Dr,,✓,✓,P&L,Operating,✓,✓,,✓,,,✓,,,,,,Fees paid to attending doctors. Apply EWT if not on payroll.
+5200,Salaries and Wages,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,,,,,Basic pay from payroll run. Split by entity and department.
+5201,Overtime Pay,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,,,,,Overtime at rate % set in the employee benefits table.
+5202,Allowances,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,,,,,"Rice, transportation, meal and other allowances."
+5203,13th Month Pay Expense,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,,,,,Monthly accrual. Credit 2221.
+5204,Bonuses and Leave Conversion,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,,,,,Other taxable pay.
+5205,SSS - Employer Share,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,✓,,,,Includes EC contribution.
+5206,PhilHealth - Employer Share,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,✓,,,,
+5207,Pag-IBIG - Employer Share,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,✓,,,,
+5209,Other Employee Benefits,Expense,Payroll and Benefits,Expenses,Payroll Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,✓,,,,,"Uniforms, training, other non-payroll benefits."
+5300,Rent Expense,Expense,Operating Expenses,Expenses,Rent or Lease of Buildings,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,Split across entities using entity tag on the bill.
+5301,Electricity,Expense,Operating Expenses,Expenses,Utilities,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5302,Water,Expense,Operating Expenses,Expenses,Utilities,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5303,Internet and Communications,Expense,Operating Expenses,Expenses,Utilities,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5310,Repairs and Maintenance,Expense,Operating Expenses,Expenses,Repair & Maintenance,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5320,Office Supplies,Expense,Operating Expenses,Expenses,Office/General Administrative Expenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5330,"Professional Fees - Accounting, Legal, IT",Expense,Operating Expenses,Expenses,Legal & Professional Fees,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,✓,,,,,,Outside professionals. Apply EWT where required.
+5340,Advertising and Promotions,Expense,Operating Expenses,Expenses,Advertising/Promotional,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5350,Transportation and Travel,Expense,Operating Expenses,Expenses,Travel,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5351,Fuel and Delivery,Expense,Operating Expenses,Expenses,Auto,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5360,Taxes and Licenses,Expense,Operating Expenses,Expenses,Taxes & Licenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,"Business permit, BIR registration, community tax."
+5361,Non-Creditable Input VAT,Expense,Operating Expenses,Expenses,Taxes & Licenses,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,✓,,,,,,,Input VAT that cannot be claimed.
+5370,Insurance,Expense,Operating Expenses,Expenses,Insurance,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5380,Bank Charges,Expense,Operating Expenses,Expenses,Bank Charges,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,✓,,,From bank reconciliation.
+5381,Merchant and E-Wallet Fees,Expense,Operating Expenses,Expenses,Bank Charges,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,✓,,,Card and GCash fees at settlement.
+5390,Depreciation Expense,Expense,Operating Expenses,Expenses,Depreciation,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,,,,Non-cash. Added back on Cash Flow.
+5400,Bad Debts Expense,Expense,Operating Expenses,Expenses,Bad Debts,Dr,✓,✓,✓,P&L,Operating,✓,✓,✓,,,,,,,,,,Pairs with 1101.
+5410,Representation and Meals,Expense,Operating Expenses,Expenses,Entertainment Meals,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,
+5420,Software and Subscriptions,Expense,Operating Expenses,Expenses,Dues & subscriptions,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,Includes the accounting system hosting.
+5430,Miscellaneous Expense,Expense,Operating Expenses,Expenses,Other Miscellaneous Service Cost,Dr,✓,✓,✓,P&L,Operating,✓,✓,,✓,,,,,,,,,Keep small. Reclassify recurring items.
+5490,Cash Shortage,Expense,Operating Expenses,Expenses,Other Miscellaneous Service Cost,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,✓,,,Cash count short.
+5500,Interest Expense,Expense,Other Expenses,Other Expense,Other Miscellaneous Expense,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,✓,,,Loan interest.
+5510,Loss on Disposal of Assets,Expense,Other Expenses,Other Expense,Other Miscellaneous Expense,Dr,✓,✓,✓,P&L,Investing,✓,✓,,,,,,,,,,,"Remove from operating cash flow, show under Investing."
+5520,Penalties and Surcharges,Expense,Other Expenses,Other Expense,Penalties & Settlements,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,✓,,,,,,Late filing and payment penalties.
+5530,Income Tax Expense,Expense,Other Expenses,Other Expense,Other Miscellaneous Expense,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,✓,,,,,,Current income tax. Credit 2240.
+5540,Other Expenses,Expense,Other Expenses,Other Expense,Other Miscellaneous Expense,Dr,✓,✓,✓,P&L,Operating,✓,✓,,,,,,,,,,,
